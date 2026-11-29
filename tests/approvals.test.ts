@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import request from './http';
-import { app, resetDb, seedBasics, login, isoIn } from './helpers';
+import { app, resetDb, seedBasics, login, isoIn, uploadEjar, tenantBody } from './helpers';
 import { prisma } from '../src/server/lib/prisma';
 
 let ctx: Awaited<ReturnType<typeof seedBasics>>;
@@ -9,7 +9,7 @@ let owner: Record<string, string>;
 let staff: Record<string, string>;
 let ids: { admin: string; owner: string; staff: string };
 
-const contractBody = (spots: string[], startDays = 0) => ({ tenantId: ctx.tenant.id, startDate: isoIn(startDays), spots: spots.map((spotId) => ({ spotId })) });
+const contractBody = async (spots: string[], startDays = 0) => ({ tenantId: ctx.tenant.id, startDate: isoIn(startDays), spots: spots.map((spotId) => ({ spotId })), ejarAttachmentId: await uploadEjar(staff) });
 
 describe('approval cycle', () => {
   beforeAll(async () => {
@@ -48,7 +48,7 @@ describe('approval cycle', () => {
     expect(set.status).toBe(200);
     expect(set.body.find((p: { permission: string }) => p.permission === 'contracts.create')).toMatchObject({ requiresApproval: true, approverId: ids.owner, source: 'custom' });
 
-    const res = await request(app).post('/api/contracts').set(staff).send(contractBody([ctx.spots[0].id, ctx.spots[1].id]));
+    const res = await request(app).post('/api/contracts').set(staff).send(await contractBody([ctx.spots[0].id, ctx.spots[1].id]));
     expect(res.status).toBe(202);
     expect(res.body.approvalRequired).toBe(true);
     expect(res.body.request.approver.id).toBe(ids.owner);
@@ -78,7 +78,7 @@ describe('approval cycle', () => {
   });
 
   it('rejecting leaves the data untouched', async () => {
-    const res = await request(app).post('/api/contracts').set(staff).send(contractBody([ctx.spots[2].id, ctx.spots[3].id], 2));
+    const res = await request(app).post('/api/contracts').set(staff).send(await contractBody([ctx.spots[2].id, ctx.spots[3].id], 2));
     expect(res.status).toBe(202);
     const rej = await request(app).post(`/api/approvals/${res.body.request.id}/reject`).set(owner).send({ note: 'no' });
     expect(rej.status).toBe(200);
@@ -88,7 +88,7 @@ describe('approval cycle', () => {
 
   it('marks the request FAILED when the action can no longer be applied', async () => {
     // spot 1 is now rented by the approved contract → re-requesting it must fail at approval time
-    const res = await request(app).post('/api/contracts').set(staff).send(contractBody([ctx.spots[0].id, ctx.spots[4].id], 3));
+    const res = await request(app).post('/api/contracts').set(staff).send(await contractBody([ctx.spots[0].id, ctx.spots[4].id], 3));
     expect(res.status).toBe(202);
     const ap = await request(app).post(`/api/approvals/${res.body.request.id}/approve`).set(owner).send({});
     expect(ap.status).toBe(409);
@@ -99,7 +99,7 @@ describe('approval cycle', () => {
   });
 
   it('the requester can withdraw a pending request', async () => {
-    const res = await request(app).post('/api/contracts').set(staff).send(contractBody([ctx.spots[4].id, ctx.spots[5].id], 4));
+    const res = await request(app).post('/api/contracts').set(staff).send(await contractBody([ctx.spots[4].id, ctx.spots[5].id], 4));
     const c = await request(app).post(`/api/approvals/${res.body.request.id}/cancel`).set(staff).send({});
     expect(c.status).toBe(200);
     expect(c.body.status).toBe('CANCELLED');
@@ -110,7 +110,7 @@ describe('approval cycle', () => {
       .put(`/api/users/${ids.staff}/permissions`)
       .set(admin)
       .send({ permissions: [{ permission: 'tenants.create', allowed: false }] });
-    const res = await request(app).post('/api/tenants').set(staff).send({ nameAr: 'مستأجر' });
+    const res = await request(app).post('/api/tenants').set(staff).send(tenantBody('مستأجر', 'STF'));
     expect(res.status).toBe(403);
     // and a role-denied permission can be granted per user
     await request(app)
@@ -121,7 +121,7 @@ describe('approval cycle', () => {
   });
 
   it('admins are never held for approval', async () => {
-    const res = await request(app).post('/api/tenants').set(admin).send({ nameAr: 'مستأجر المدير' });
+    const res = await request(app).post('/api/tenants').set(admin).send(tenantBody('مستأجر المدير', 'ADM'));
     expect(res.status).toBe(201);
   });
 });

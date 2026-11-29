@@ -11,7 +11,7 @@ export const dashboardRouter = createRouter();
 route(dashboardRouter, '/api/dashboard', { method: 'get', path: '/', tag: 'Dashboard', summary: 'KPIs: occupancy (total & per floor), expiring contracts, revenue, vacancies' }, async () => {
   const settings = await getSettings();
   const now = today();
-  const [floors, states, activeContracts, allocations, tenants, expiredContracts] = await Promise.all([
+  const [floors, states, activeContracts, allocations, tenants, expiredContracts, ejarMissing] = await Promise.all([
     prisma.floor.findMany({ orderBy: { level: 'asc' }, include: { spots: { select: { id: true } } } }),
     computeSpotStates(),
     prisma.contract.findMany({
@@ -24,7 +24,9 @@ route(dashboardRouter, '/api/dashboard', { method: 'get', path: '/', tag: 'Dashb
     }),
     prisma.contractAllocation.groupBy({ by: ['floorId'], _sum: { quantity: true }, where: { contract: { status: ContractStatus.ACTIVE } } }),
     prisma.tenant.count({ where: { status: 'ACTIVE' } }),
-    prisma.contract.count({ where: { status: ContractStatus.EXPIRED, renewedBy: null } }),
+    prisma.contract.count({ where: { status: ContractStatus.EXPIRED, renewedBy: null, archivedAt: null } }),
+    // active contracts without the signed Ejar copy (mostly imported ones)
+    prisma.contract.count({ where: { status: ContractStatus.ACTIVE, archivedAt: null, attachments: { none: { kind: 'EJAR' } } } }),
   ]);
 
   const revenueByFloor = new Map<string, number>();
@@ -96,6 +98,7 @@ route(dashboardRouter, '/api/dashboard', { method: 'get', path: '/', tag: 'Dashb
       expiringContracts: activeContracts.filter((c) => c.endDate <= threshold).length,
       expiredContracts,
       needsReview: activeContracts.filter((c) => c.needsReview).length,
+      ejarMissing,
       belowMinimum,
       annualRevenue: Math.round(annualRevenue),
       monthlyRevenue: Math.round(annualRevenue / 12),

@@ -2,15 +2,17 @@ import { Role } from '@prisma/client';
 import { prisma } from './prisma';
 
 /**
- * Permission catalog. Each guarded API route declares one of these keys.
- * Admins configure, per user: allowed? · requires approval? · who approves.
+ * Permission catalog.
+ *  - Action permissions guard API routes; admins configure per user: allowed? · requires approval? · who approves.
+ *  - Read permissions (finance / attachments) control what a user may SEE; they never need approval.
  * Users without a custom row get the role default below. ADMIN is never restricted.
  */
-export const PERMISSIONS = [
+export const ACTION_PERMISSIONS = [
   'contracts.create',
   'contracts.update',
   'contracts.renew',
   'contracts.terminate',
+  'contracts.delete',
   'tenants.create',
   'tenants.update',
   'tenants.delete',
@@ -19,7 +21,14 @@ export const PERMISSIONS = [
   'settings.update',
 ] as const;
 
+export const READ_PERMISSIONS = ['finance.view', 'attachments.view', 'attachments.download'] as const;
+
+export const PERMISSIONS = [...ACTION_PERMISSIONS, ...READ_PERMISSIONS] as const;
+
 export type PermissionKey = (typeof PERMISSIONS)[number];
+export type ReadPermission = (typeof READ_PERMISSIONS)[number];
+
+export const isReadPermission = (p: string): p is ReadPermission => (READ_PERMISSIONS as readonly string[]).includes(p);
 
 const ALL = Object.fromEntries(PERMISSIONS.map((p) => [p, true])) as Record<PermissionKey, boolean>;
 
@@ -30,9 +39,31 @@ export const ROLE_DEFAULTS: Record<Role, Record<PermissionKey, boolean>> = {
   STAFF: {
     ...ALL,
     'contracts.terminate': false,
+    'contracts.delete': false,
     'tenants.delete': false,
     'settings.update': false,
   },
+};
+
+/**
+ * Department templates offered when an admin creates a user. They only pre-fill the
+ * permission rows; the admin can change any of them afterwards.
+ */
+export const DEPARTMENTS = ['LEASING', 'FINANCE', 'MANAGEMENT', 'SECURITY'] as const;
+export type Department = (typeof DEPARTMENTS)[number];
+
+export const DEPARTMENT_TEMPLATES: Record<Department, { role: Role; allow: PermissionKey[] }> = {
+  // إدارة التأجير: day-to-day contracts & tenants, sees money and Ejar copies
+  LEASING: {
+    role: Role.STAFF,
+    allow: ['contracts.create', 'contracts.update', 'contracts.renew', 'tenants.create', 'tenants.update', 'spots.edit', 'imports.commit', 'finance.view', 'attachments.view', 'attachments.download'],
+  },
+  // الإدارة المالية: reads everything financial, changes nothing operational
+  FINANCE: { role: Role.STAFF, allow: ['finance.view', 'attachments.view', 'attachments.download'] },
+  // الإدارة العليا (مدير المشروع / المدير العام / مدير المنطقة): everything
+  MANAGEMENT: { role: Role.OWNER, allow: [...PERMISSIONS] },
+  // الأمن والسلامة / غرفة التحكم / الكاميرات: occupancy only — no money, no files, may mark spot states
+  SECURITY: { role: Role.STAFF, allow: ['spots.edit'] },
 };
 
 export interface PermissionDecision {
@@ -54,11 +85,16 @@ export async function resolvePermission(user: { id: string; role: Role }, permis
   return {
     permission,
     allowed: row.allowed,
-    // an approval rule without an approver (approver deleted) falls back to "needs any admin" — handled by caller
-    requiresApproval: row.allowed && row.requiresApproval,
+    // read permissions never go through approval; an approval rule without an approver falls back to any admin (caller)
+    requiresApproval: row.allowed && row.requiresApproval && !isReadPermission(permission),
     approverId: row.approverId,
     source: 'custom',
   };
+}
+
+/** True when the user may see / do this (ignores approval — use for read permissions). */
+export async function can(user: { id: string; role: Role }, permission: PermissionKey) {
+  return (await resolvePermission(user, permission)).allowed;
 }
 
 /** Effective permission table for one user (role defaults merged with custom rows). */
@@ -67,8 +103,16 @@ export async function effectivePermissions(userId: string) {
   const rows = await prisma.userPermission.findMany({ where: { userId }, include: { approver: { select: { id: true, name: true, email: true } } } });
   return PERMISSIONS.map((permission) => {
     const row = rows.find((r) => r.permission === permission);
-    if (user.role === Role.ADMIN) return { permission, allowed: true, requiresApproval: false, approverId: null, approver: null, source: 'role' as const, locked: true };
-    if (!row) return { permission, allowed: ROLE_DEFAULTS[user.role][permission], requiresApproval: false, approverId: null, approver: null, source: 'role' as const, locked: false };
-    return { permission, allowed: row.allowed, requiresApproval: row.allowed && row.requiresApproval, approverId: row.approverId, approver: row.approver, source: 'custom' as const, locked: false };
+    const read = isReadPermission(permission);
+    if (user.role === Role.ADMIN) return { permission, read, allowed: true, requiresApproval: false, approverId: null, approver: null, source: 'role' as const, locked: true };
+    if (!row) return { permission, read, allowed: ROLE_DEFAULTS[user.role][permission], requiresApproval: false, approverId: null, approver: null, source: 'role' as const, locked: false };
+    const needs = row.allowed && row.requiresApproval && !read;
+    return { permission, read, allowed: row.allowed, requiresApproval: needs, approverId: needs ? row.approverId : null, approver: needs ? row.approver : null, source: 'custom' as const, locked: false };
   });
+}
+
+/** Rows to store for a department template (only what differs from the role default). */
+export function templateRows(department: Department) {
+  const t = DEPARTMENT_TEMPLATES[department];
+  return PERMISSIONS.map((permission) => ({ permission, allowed: t.allow.includes(permission) })).filter((r) => r.allowed !== ROLE_DEFAULTS[t.role][r.permission]);
 }

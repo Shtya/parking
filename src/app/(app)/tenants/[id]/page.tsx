@@ -2,18 +2,22 @@
 
 import Link from 'next/link';
 import { use, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowLeft, Mail, MessageCircle, Pencil, Phone, Plus, Star, Trash2 } from 'lucide-react';
-import { api } from '@/lib/api';
+import { ArchiveRestore, ArrowLeft, FileText, Mail, MessageCircle, Pencil, Phone, Plus, Star, Trash2 } from 'lucide-react';
+import { api, isApprovalPending } from '@/lib/api';
 import { fmtDate, fmtMoney, fmtNumber, tenantName } from '@/lib/format';
 import type { AllocationLine, Contact, Contract, ContractSpotLine } from '@/lib/types';
 import { Badge, Button, Card, CardHeader, ContractStatusBadge, EmptyState, ErrorState, PageHeader, Skeleton, Table, Td, Th } from '@/components/ui';
-import { useCan, useI18n } from '@/components/providers';
+import { usePerm, useI18n } from '@/components/providers';
 import { ContactFormModal, TenantFormModal, type TenantFormValue } from '@/components/tenant-form';
+import { ArchiveDialog, PdfReportDialog } from '@/components/record-dialogs';
 
 interface TenantDetail extends TenantFormValue {
   id: string;
+  archivedAt: string | null;
+  archiveReason: string | null;
   contacts: Contact[];
   units: { id: string; floorLabel: string; unitNo: string; area: string; status: string }[];
   contracts: (Omit<Contract, 'spots' | 'allocations' | 'tenant' | 'daysLeft'> & { spots: ContractSpotLine[]; allocations: AllocationLine[] })[];
@@ -22,8 +26,11 @@ interface TenantDetail extends TenantFormValue {
 export default function TenantPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { t, locale } = useI18n();
-  const can = useCan();
+  const { perm } = usePerm();
   const qc = useQueryClient();
+  const router = useRouter();
+  const [archiving, setArchiving] = useState(false);
+  const [pdf, setPdf] = useState(false);
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ['tenant', id], queryFn: () => api<TenantDetail>(`/tenants/${id}`) });
   const [editing, setEditing] = useState(false);
   const [contact, setContact] = useState<{ open: boolean; c?: Contact }>({ open: false });
@@ -33,6 +40,16 @@ export default function TenantPage({ params }: { params: Promise<{ id: string }>
 
   const active = data.contracts.filter((c) => c.status === 'ACTIVE');
   const spotCount = active.reduce((a, c) => a + c.spots.length + c.allocations.reduce((x, y) => x + y.quantity, 0), 0);
+  const restore = async () => {
+    try {
+      await api(`/tenants/${id}/restore`, { method: 'POST', body: {} });
+      toast.success(t.archive.restored);
+      qc.invalidateQueries({ queryKey: ['tenant', id] });
+      qc.invalidateQueries({ queryKey: ['tenants'] });
+    } catch (e) {
+      if (!isApprovalPending(e)) toast.error((e as Error).message);
+    }
+  };
   const removeContact = async (c: Contact) => {
     if (!confirm(`${t.common.delete}: ${c.name}?`)) return;
     await api(`/tenants/${id}/contacts/${c.id}`, { method: 'DELETE' });
@@ -53,23 +70,46 @@ export default function TenantPage({ params }: { params: Promise<{ id: string }>
           <span className="flex flex-wrap items-center gap-2">
             {tenantName(data, locale)}
             {data.code && <Badge tone="teal">{data.code}</Badge>}
-            {data.status === 'INACTIVE' && <Badge tone="gray">{t.tenants.inactive}</Badge>}
+            {data.archivedAt ? <Badge tone="red">{t.report.archived}</Badge> : data.status === 'INACTIVE' && <Badge tone="gray">{t.tenants.inactive}</Badge>}
           </span>
         }
         subtitle={locale === 'ar' ? data.nameEn : data.nameAr}
         actions={
-          <>
-            <Button variant="outline" onClick={() => setEditing(true)}>
-              <Pencil className="size-4" />
-              {t.common.edit}
-            </Button>
-            <Link href={`/contracts/new?tenantId=${id}`}>
-              <Button>
-                <Plus className="size-4" />
-                {t.contracts.new}
+          data.archivedAt ? (
+            perm('tenants.delete') && (
+              <Button variant="outline" onClick={restore}>
+                <ArchiveRestore className="size-4" />
+                {t.archive.restore}
               </Button>
-            </Link>
-          </>
+            )
+          ) : (
+            <>
+              {perm('tenants.delete') && (
+                <Button variant="ghost" className="text-danger" onClick={() => setArchiving(true)}>
+                  <Trash2 className="size-4" />
+                  {t.archive.deleteTenant}
+                </Button>
+              )}
+              <Button variant="outline" onClick={() => setPdf(true)}>
+                <FileText className="size-4" />
+                {t.report.pdf}
+              </Button>
+              {perm('tenants.update') && (
+                <Button variant="outline" onClick={() => setEditing(true)}>
+                  <Pencil className="size-4" />
+                  {t.common.edit}
+                </Button>
+              )}
+              {perm('contracts.create') && (
+                <Link href={`/contracts/new?tenantId=${id}`}>
+                  <Button>
+                    <Plus className="size-4" />
+                    {t.contracts.new}
+                  </Button>
+                </Link>
+              )}
+            </>
+          )
         }
       />
 
@@ -80,9 +120,8 @@ export default function TenantPage({ params }: { params: Promise<{ id: string }>
             {(
               [
                 [t.tenants.units, data.officeUnits],
-                [t.common.email, data.email],
-                [t.common.phone, data.phone],
-                [t.tenants.cr, data.crNumber],
+                [t.tenants.repEmail, data.email],
+                [t.tenants.repPhone, data.phone],
                 [t.tenants.minSpots, data.minSpots],
                 [
                   t.tenants.spots,
@@ -238,7 +277,15 @@ export default function TenantPage({ params }: { params: Promise<{ id: string }>
         </Card>
       )}
 
-      {can('ADMIN', 'OWNER', 'STAFF') && <TenantFormModal open={editing} onClose={() => setEditing(false)} initial={data} />}
+      {data.archivedAt && (
+        <p className="mt-4 rounded-panel bg-danger-soft px-4 py-3 text-[13px] text-danger">
+          {t.archive.archivedOn}: {fmtDate(data.archivedAt, locale)}
+          {data.archiveReason ? ` — ${data.archiveReason}` : ''}
+        </p>
+      )}
+      {perm('tenants.update') && <TenantFormModal open={editing} onClose={() => setEditing(false)} initial={data} />}
+      <ArchiveDialog open={archiving} onClose={() => setArchiving(false)} kind="tenants" ids={[id]} label={tenantName(data, locale)} onDone={() => router.push('/tenants')} />
+      <PdfReportDialog open={pdf} onClose={() => setPdf(false)} path={`/print/tenant/${id}`} title={t.report.tenantPdfTitle} />
       <ContactFormModal open={contact.open} onClose={() => setContact({ open: false })} tenantId={id} initial={contact.c} />
     </>
   );

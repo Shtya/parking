@@ -11,13 +11,16 @@ import { useI18n } from './providers';
 
 type Row = Pick<EffectivePermission, 'permission' | 'allowed' | 'requiresApproval' | 'approverId'>;
 
-const GROUPS: { key: 'contracts' | 'tenants' | 'floors' | 'imports' | 'settings'; perms: PermissionKey[] }[] = [
-  { key: 'contracts', perms: ['contracts.create', 'contracts.update', 'contracts.renew', 'contracts.terminate'] },
+const GROUPS: { key: 'contracts' | 'tenants' | 'floors' | 'imports' | 'settings' | 'finance'; perms: PermissionKey[] }[] = [
+  { key: 'contracts', perms: ['contracts.create', 'contracts.update', 'contracts.renew', 'contracts.terminate', 'contracts.delete'] },
   { key: 'tenants', perms: ['tenants.create', 'tenants.update', 'tenants.delete'] },
   { key: 'floors', perms: ['spots.edit'] },
   { key: 'imports', perms: ['imports.commit'] },
   { key: 'settings', perms: ['settings.update'] },
+  // what the user may SEE (never needs approval)
+  { key: 'finance', perms: ['finance.view', 'attachments.view', 'attachments.download'] },
 ];
+const READ: PermissionKey[] = ['finance.view', 'attachments.view', 'attachments.download'];
 
 /** Admin editor: per action → allowed · needs approval · who approves. */
 export function PermissionsModal({ user, users, open, onClose }: { user: User | null; users: User[]; open: boolean; onClose: () => void }) {
@@ -130,11 +133,12 @@ export function PermissionsModal({ user, users, open, onClose }: { user: User | 
               </div>
               {GROUPS.map((g) => (
                 <section key={g.key} className="border-t border-border/70 first:border-t-0 sm:first:border-t">
-                  <h3 className="bg-surface px-3 pt-2.5 pb-1 text-[11px] font-extrabold tracking-wide text-muted uppercase">{t.nav[g.key]}</h3>
+                  <h3 className="bg-surface px-3 pt-2.5 pb-1 text-[11px] font-extrabold tracking-wide text-muted uppercase">{g.key === 'finance' ? t.groups.finance : t.nav[g.key]}</h3>
                   {g.perms.map((k) => {
                     const r = rows.find((x) => x.permission === k);
                     if (!r) return null;
-                    const needs = r.allowed && r.requiresApproval;
+                    const read = READ.includes(k);
+                    const needs = !read && r.allowed && r.requiresApproval;
                     return (
                       <div
                         key={k}
@@ -151,13 +155,15 @@ export function PermissionsModal({ user, users, open, onClose }: { user: User | 
                           <Checkbox label={<span className="text-[12px] sm:sr-only">{t.permissions.allowed}</span>} srLabel={`${t.permissions.allowed} — ${t.perm[k]}`} checked={r.allowed} onChange={(c) => set(k, { allowed: c, requiresApproval: c ? r.requiresApproval : false })} />
                         </div>
                         <div className="flex items-center gap-2 sm:justify-center">
-                          <Checkbox
-                            label={<span className="text-[12px] sm:sr-only">{t.permissions.needsApproval}</span>}
-                            srLabel={`${t.permissions.needsApproval} — ${t.perm[k]}`}
-                            checked={needs}
-                            disabled={!r.allowed}
-                            onChange={(c) => set(k, { requiresApproval: c })}
-                          />
+                          {!read && (
+                            <Checkbox
+                              label={<span className="text-[12px] sm:sr-only">{t.permissions.needsApproval}</span>}
+                              srLabel={`${t.permissions.needsApproval} — ${t.perm[k]}`}
+                              checked={needs}
+                              disabled={!r.allowed}
+                              onChange={(c) => set(k, { requiresApproval: c })}
+                            />
+                          )}
                         </div>
                         <div className="col-span-2 sm:col-span-1">
                           {needs ? (

@@ -40,3 +40,16 @@ export async function login(email = 'admin@test.local') {
 }
 
 export const isoIn = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+
+/** A minimal valid PDF ("%PDF-" header) standing in for the Ejar contract copy. */
+export const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
+
+/** Uploads an Ejar PDF as the given user and returns its attachment id. */
+export async function uploadEjar(headers: Record<string, string>) {
+  const res = await request(app).post('/api/attachments').set(headers).attach('file', PDF, 'ejar.pdf');
+  if (res.status !== 201) throw new Error(`upload failed: ${res.status} ${res.text}`);
+  return res.body.id as string;
+}
+
+/** Valid tenant body (short name + representative email / mobile are required). */
+export const tenantBody = (nameAr: string, code = nameAr.slice(0, 6)) => ({ nameAr, code, email: `${code.toLowerCase()}@test.local`, phone: '0500000000' });

@@ -36,11 +36,15 @@
   --danger-soft: #f8dcd8;
 
   /* spot status (map fills — always paired with a pattern) */
-  --st-available: #13804a;
-  --st-rented: #1446a0;
+  --st-available: #1f9a57;
+  --st-rented: #2a5fd0; /* مؤجّر مع الوحدة */
   --st-expiring: #d9a300;
   --st-expired: #c62828;
   --st-inactive: #8b9198;
+  --st-paid: #00998c; /* مؤجّر مدفوع */
+  --st-free: #7a5ad6; /* إضافي غير مدفوع */
+  --st-accessible: #0a84c6; /* ذوي الاحتياجات */
+  --st-civil: #e0570f; /* آليات الدفاع المدني */
 
   /* level colours (chrome only — never on spots) */
   --lv-B2: #6b4fbb;
@@ -111,11 +115,15 @@
   --warning-soft: #33280b;
   --danger-soft: #3a1714;
 
-  --st-available: #3dbe7a;
-  --st-rented: #6e9bff;
-  --st-expiring: #f2b705;
+  --st-available: #2ea865;
+  --st-rented: #4a7ef0;
+  --st-expiring: #b88700;
   --st-expired: #f0625f;
   --st-inactive: #6b737a;
+  --st-paid: #16a89e;
+  --st-free: #8f74e6;
+  --st-accessible: #4cb6ef;
+  --st-civil: #ff8a47;
 
   --lv-B2: #9b84e6;
   --lv-B1: #f08a45;
@@ -165,6 +173,10 @@
   --color-st-expiring: var(--st-expiring);
   --color-st-expired: var(--st-expired);
   --color-st-inactive: var(--st-inactive);
+  --color-st-paid: var(--st-paid);
+  --color-st-free: var(--st-free);
+  --color-st-accessible: var(--st-accessible);
+  --color-st-civil: var(--st-civil);
 
   /* Latin glyphs → Plus Jakarta Sans, Arabic glyphs fall through to Almarai */
   --font-sans: var(--font-latin), var(--font-arabic), ui-sans-serif, system-ui, sans-serif;
@@ -373,6 +385,7 @@ html.theme-anim * {
 }
 
 @media print {
+  @page { size: A4; margin: 14mm 14mm 16mm; }
   .no-print { display: none !important; }
-  body { background: #fff; color: #000; }
+  body { background: #fff; color: #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

@@ -1,121 +1,86 @@
 'use client';
 
-import { Suspense, useEffect } from 'react';
+import { Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { Printer } from 'lucide-react';
 import { api } from '@/lib/api';
-import { fmtDate, fmtMoney, fmtNumber, tenantName } from '@/lib/format';
-import type { Contract, Floor, Paged, Settings } from '@/lib/types';
-import { Button } from '@/components/ui';
-import { useI18n } from '@/components/providers';
+import { fmtDate, fmtMoney, fmtNumber } from '@/lib/format';
+import { DocSection, DocTable, PrintDoc, docLang, docT } from '@/components/print-doc';
 
-/** Print-optimised report → browser "Save as PDF" (keeps Arabic shaping & RTL perfect). */
+type Row = Record<string, string | number | boolean | null>;
+interface Result {
+  total: number;
+  rows: Row[];
+  summary: Record<string, number | null>;
+}
+
+/** Printable report with the same filters as the reports table (type = spots | contracts | tenants). */
 function PrintReport() {
-  const { t, locale } = useI18n();
-  const type = useSearchParams().get('type') ?? 'contracts';
-  const settings = useQuery({ queryKey: ['settings'], queryFn: () => api<Settings>('/settings') });
-  const contracts = useQuery({
-    queryKey: ['print', type],
-    enabled: type !== 'occupancy',
-    queryFn: () => api<Paged<Contract>>('/contracts', { query: { pageSize: 500, ...(type === 'expiring' ? { expiringWithinDays: 60 } : { status: 'ACTIVE' }) } }),
+  const sp = useSearchParams();
+  const lang = docLang(sp.get('lang'));
+  const t = docT(lang);
+  const raw = sp.get('type') ?? 'contracts';
+  // older links: expiring = contracts ending within 60 days; occupancy = spots overview
+  const type = raw === 'expiring' ? 'contracts' : raw === 'occupancy' ? 'spots' : (raw as 'spots' | 'contracts' | 'tenants');
+  const params: Record<string, string> = { lang };
+  sp.forEach((v, k) => {
+    if (!['type', 'lang', 'page', 'pageSize'].includes(k)) params[k] = v;
   });
-  const floors = useQuery({ queryKey: ['floors'], enabled: type === 'occupancy', queryFn: () => api<Floor[]>('/floors') });
-  const ready = settings.data && (type === 'occupancy' ? floors.data : contracts.data);
+  if (raw === 'expiring') params.expiringWithinDays = '60';
+  if (raw === 'contracts' && !params.status) params.status = 'ACTIVE';
+  const { data } = useQuery({ queryKey: ['print', type, params], queryFn: () => api<Result>(`/reports/${type}`, { query: { ...params, pageSize: 5000 } }) });
+  const money = data?.summary.amount !== null && data?.summary.amount !== undefined;
 
-  useEffect(() => {
-    if (ready) setTimeout(() => window.print(), 400);
-  }, [ready]);
+  const title = type === 'spots' ? t.report.spotsReport : type === 'tenants' ? t.report.tenantsReport : raw === 'expiring' ? t.reports.expiring : t.report.contractsReport;
+  const filterNote = Object.entries(params)
+    .filter(([k]) => !['lang', 'sort', 'dir', 'flag'].includes(k))
+    .map(([k, v]) => `${k}: ${v}`)
+    .join(' · ');
 
-  const title = type === 'occupancy' ? t.reports.occupancy : type === 'expiring' ? t.reports.expiring : t.reports.contracts;
+  let head: string[] = [];
+  let rows: React.ReactNode[][] = [];
+  let foot: React.ReactNode[] | undefined;
+  if (data && type === 'spots') {
+    head = [t.report.floor, t.floors.spot, t.report.status, t.report.tenant, t.floors.contract, t.floors.end, t.floors.daysLeft, ...(money ? [t.report.price] : [])];
+    rows = data.rows.map((r) => [
+      String(r.floor), <b key="l" className="font-sign">{String(r.label)}</b>, t.status[r.status as keyof typeof t.status] ?? String(r.status),
+      String(r.tenant || '—'), String(r.contract ?? '—'), fmtDate(r.end as string | null, lang), fmtNumber(r.daysLeft as number | null, lang),
+      ...(money ? [r.contractId ? fmtMoney(r.price as number | null, lang) : '—'] : []),
+    ]);
+    foot = [t.report.total, fmtNumber(data.summary.spots, lang), '', '', '', '', '', ...(money ? [fmtMoney(data.summary.amount, lang)] : [])];
+  } else if (data && type === 'contracts') {
+    head = [t.contracts.number, t.report.tenant, t.report.status, t.contracts.start, t.contracts.end, t.floors.daysLeft, t.contracts.spots, ...(money ? [t.contracts.annual] : [])];
+    rows = data.rows.map((r) => [
+      <b key="n" className="font-sign">{String(r.number)}</b>, String(r.tenant), t.contractStatus[r.status as keyof typeof t.contractStatus] ?? String(r.status),
+      fmtDate(r.start as string, lang), fmtDate(r.end as string, lang), fmtNumber(r.daysLeft as number, lang), fmtNumber(r.count as number, lang),
+      ...(money ? [fmtMoney(r.amount as number | null, lang)] : []),
+    ]);
+    foot = [t.report.total, `${fmtNumber(data.total, lang)}`, '', '', '', '', fmtNumber(data.summary.spots, lang), ...(money ? [fmtMoney(data.summary.amount, lang)] : [])];
+  } else if (data) {
+    head = [t.report.tenant, t.tenants.code, t.tenants.repPhone, t.tenants.contracts, t.tenants.spots, t.tenants.nextExpiry, ...(money ? [t.contracts.annual] : [])];
+    rows = data.rows.map((r) => [
+      String(r.name), String(r.code ?? '—'), <span key="p" dir="ltr">{String(r.phone ?? '—')}</span>, fmtNumber(r.contracts as number, lang),
+      fmtNumber(r.spots as number, lang), fmtDate(r.nextExpiry as string | null, lang), ...(money ? [fmtMoney(r.amount as number | null, lang)] : []),
+    ]);
+    foot = [t.report.total, `${fmtNumber(data.total, lang)}`, '', '', fmtNumber(data.summary.spots, lang), '', ...(money ? [fmtMoney(data.summary.amount, lang)] : [])];
+  }
+
   return (
-    <div className="mx-auto max-w-5xl bg-white p-8 text-black">
-      <div className="no-print mb-6 flex justify-end">
-        <Button onClick={() => window.print()}>
-          <Printer className="size-4" />
-          {t.common.print}
-        </Button>
-      </div>
-      <header className="mb-6 flex items-end justify-between border-b-2 border-teal-700 pb-3">
-        <div>
-          <p className="text-sm text-gray-500">{settings.data?.buildingName[locale]}</p>
-          <h1 className="text-2xl font-bold">{title}</h1>
-        </div>
-        <p className="text-xs text-gray-500">
-          {t.reports.generated}: {fmtDate(new Date(), locale)}
+    <PrintDoc
+      lang={lang}
+      title={title}
+      ready={Boolean(data)}
+      subtitle={
+        <p className="text-[12px] text-[#5b6168]">
+          {fmtNumber(data?.total ?? 0, lang)} {t.report.rows}
+          {filterNote && ` · ${t.report.filters}: ${filterNote}`}
         </p>
-      </header>
-      {!ready ? (
-        <p>{t.common.loading}</p>
-      ) : type === 'occupancy' ? (
-        <table className="w-full border-collapse text-sm">
-          <thead>
-            <tr className="bg-gray-100">
-              {[t.floors.spot, t.dashboard.capacity, t.status.AVAILABLE, t.status.RENTED, t.status.EXPIRING, t.status.EXPIRED, t.dashboard.unnumbered, '%'].map((h) => (
-                <th key={h} className="border p-2 text-start">
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {floors.data!.map((f) => {
-              const s = f.stats!;
-              const cap = f.officialCapacity ?? s.total;
-              const occ = s.occupied + (f.allocatedUnnumbered ?? 0);
-              return (
-                <tr key={f.code}>
-                  <td className="border p-2 font-medium">
-                    {f.code} — {locale === 'ar' ? f.nameAr : f.nameEn}
-                  </td>
-                  <td className="border p-2">{cap}</td>
-                  <td className="border p-2">{s.AVAILABLE}</td>
-                  <td className="border p-2">{s.RENTED}</td>
-                  <td className="border p-2">{s.EXPIRING}</td>
-                  <td className="border p-2">{s.EXPIRED}</td>
-                  <td className="border p-2">{f.allocatedUnnumbered}</td>
-                  <td className="border p-2 font-semibold">{fmtNumber(cap ? (occ / cap) * 100 : 0, locale, 1)}%</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      ) : (
-        <table className="w-full border-collapse text-xs">
-          <thead>
-            <tr className="bg-gray-100">
-              {[t.contracts.number, t.contracts.tenant, t.contracts.start, t.contracts.end, t.floors.daysLeft, t.contracts.spots, t.contracts.annual].map((h) => (
-                <th key={h} className="border p-1.5 text-start">
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {contracts.data!.items.map((c) => (
-              <tr key={c.id} className="break-inside-avoid">
-                <td className="border p-1.5 font-medium">{c.number}</td>
-                <td className="border p-1.5">{tenantName(c.tenant, locale)}</td>
-                <td className="border p-1.5 whitespace-nowrap">{fmtDate(c.startDate, locale)}</td>
-                <td className="border p-1.5 whitespace-nowrap">{fmtDate(c.endDate, locale)}</td>
-                <td className="border p-1.5">{c.daysLeft}</td>
-                <td className="border p-1.5">{c.spotCount}</td>
-                <td className="border p-1.5 whitespace-nowrap">{fmtMoney(c.annualAmount, locale)}</td>
-              </tr>
-            ))}
-          </tbody>
-          <tfoot>
-            <tr className="bg-gray-50 font-semibold">
-              <td className="border p-1.5" colSpan={5}>
-                {t.common.total} ({contracts.data!.items.length})
-              </td>
-              <td className="border p-1.5">{contracts.data!.items.reduce((a, c) => a + (c.spotCount ?? 0), 0)}</td>
-              <td className="border p-1.5">{fmtMoney(contracts.data!.items.reduce((a, c) => a + Number(c.annualAmount), 0), locale)}</td>
-            </tr>
-          </tfoot>
-        </table>
-      )}
-    </div>
+      }
+    >
+      <DocSection title={t.report.table}>
+        <DocTable head={head} rows={rows} foot={foot} />
+      </DocSection>
+    </PrintDoc>
   );
 }
 

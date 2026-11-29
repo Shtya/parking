@@ -5,7 +5,7 @@ export const SettingsSchema = z.object({
   buildingName: z.object({ ar: z.string(), en: z.string() }),
   currency: z.string().length(3),
   /** default annual price per spot type (SAR) — used for PAID spots */
-  pricing: z.object({ STANDARD: z.number().min(0), VIP: z.number().min(0), SHADED: z.number().min(0), OUTSIDE: z.number().min(0) }),
+  pricing: z.object({ STANDARD: z.number().min(0), VIP: z.number().min(0), OUTSIDE: z.number().min(0) }),
   /** a rented spot is shown as "expiring" when its contract ends within this many days */
   expiringThresholdDays: z.number().int().min(1).max(365),
   minSpotsPerTenant: z.number().int().min(1).max(50),
@@ -18,7 +18,7 @@ export type Settings = z.infer<typeof SettingsSchema>;
 export const DEFAULT_SETTINGS: Settings = {
   buildingName: { ar: 'مبنى ZBC التجاري', en: 'ZBC Commercial Building' },
   currency: 'SAR',
-  pricing: { STANDARD: 6000, VIP: 9000, SHADED: 4500, OUTSIDE: 3000 },
+  pricing: { STANDARD: 6000, VIP: 9000, OUTSIDE: 3000 },
   expiringThresholdDays: 60,
   minSpotsPerTenant: 2,
   ownerEmails: [],
@@ -29,7 +29,11 @@ const KEY = 'general';
 
 export async function getSettings(): Promise<Settings> {
   const row = await prisma.appSetting.findUnique({ where: { key: KEY } });
-  return { ...DEFAULT_SETTINGS, ...((row?.value as Partial<Settings>) ?? {}) };
+  const stored = (row?.value as Partial<Settings>) ?? {};
+  // the shaded category was removed (feedback 26/11): drop its old price if still stored
+  const pricing = { ...DEFAULT_SETTINGS.pricing, ...(stored.pricing ?? {}) } as Record<string, number>;
+  delete pricing.SHADED;
+  return { ...DEFAULT_SETTINGS, ...stored, pricing: pricing as Settings['pricing'] };
 }
 
 export async function updateSettings(patch: Partial<Settings>): Promise<Settings> {

@@ -6,18 +6,19 @@ import { useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'motion/react';
 import { toast } from 'sonner';
-import { CalendarClock, CheckSquare, ExternalLink, History, Info, MousePointerClick, PenSquare, RotateCw, Save, Search, Trash2, X } from 'lucide-react';
-import { api, isApprovalPending } from '@/lib/api';
-import { fmtDate, fmtMoney, fmtNumber, floorName, tenantName } from '@/lib/format';
+import { CalendarClock, CheckSquare, ExternalLink, History, Info, MousePointerClick, PenSquare, RotateCw, Save, Search, ShieldAlert, Trash2, X } from 'lucide-react';
+import { api, ApiError, isApprovalPending } from '@/lib/api';
+import { fmtDate, fmtDateTime, fmtMoney, fmtNumber, floorName, tenantName } from '@/lib/format';
 import { D, EASE_INOUT, EASE_OUT } from '@/lib/motion';
-import type { Floor, FloorMap, Geometry, MapSpot, SpotStatus } from '@/lib/types';
-import { Badge, Button, ContractStatusBadge, ErrorState, Input, LevelSign, Skeleton, StatusBadge, StatusSwatch, cn } from '@/components/ui';
+import { SPOT_STATUSES, type Floor, type FloorMap, type Geometry, type MapSpot, type SpotDesignation, type SpotStatus } from '@/lib/types';
+import { Badge, Button, ContractStatusBadge, ErrorState, Input, LevelSign, Select, Skeleton, StatusBadge, StatusSwatch, cn } from '@/components/ui';
 import { usePerm, useI18n } from '@/components/providers';
 import { FloorMapCanvas, SeatGrid } from '@/components/floor-map';
 import { LevelChips, LevelStack, occupancyOf } from '@/components/level-stack';
 import { OccupancyRate } from '@/components/occupancy-rate';
 
-const ALL: SpotStatus[] = ['AVAILABLE', 'RENTED', 'EXPIRING', 'EXPIRED', 'INACTIVE'];
+const ALL: SpotStatus[] = [...SPOT_STATUSES];
+const DESIGNATIONS: SpotDesignation[] = ['NONE', 'OUT_OF_SERVICE', 'ACCESSIBLE', 'CIVIL_DEFENSE'];
 
 // remembers the last visited level → the plan travels like an elevator (down a level = plan rises)
 let lastLevel: number | null = null;
@@ -25,9 +26,10 @@ let lastLevel: number | null = null;
 interface SpotDetail {
   id: string;
   label: string;
+  designationLog: { at: string; by: string | null; designation: SpotDesignation; reason: string | null }[];
   history: {
     kind: string;
-    annualPrice: string;
+    annualPrice: string | null;
     contract: { id: string; number: string; status: 'ACTIVE' | 'RENEWED' | 'EXPIRED' | 'TERMINATED' | 'DRAFT'; startDate: string; endDate: string };
     tenant: { nameAr: string; nameEn: string | null };
   }[];
@@ -44,10 +46,28 @@ function SpotLens({ spot, floorCode, onClose, onChanged }: { spot: MapSpot; floo
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
   }, [onClose]);
-  const toggleService = async () => {
-    await api(`/spots/${spot.id}`, { method: 'PATCH', body: { isActive: !spot.isActive } });
-    toast.success(spot.isActive ? t.floors.setOutOfService : t.floors.setInService);
-    onChanged();
+  const [designation, setDesignation] = useState<SpotDesignation>(spot.designation ?? 'NONE');
+  const [reason, setReason] = useState(spot.statusReason ?? '');
+  const [saving, setSaving] = useState(false);
+  const [reasonErr, setReasonErr] = useState<string | null>(null);
+  useEffect(() => {
+    setDesignation(spot.designation ?? 'NONE');
+    setReason(spot.statusReason ?? '');
+    setReasonErr(null);
+  }, [spot.id, spot.designation, spot.statusReason]);
+  const dirty = designation !== (spot.designation ?? 'NONE') || (designation !== 'NONE' && reason.trim() !== (spot.statusReason ?? ''));
+  const saveDesignation = async () => {
+    if (designation !== 'NONE' && !reason.trim()) return setReasonErr(t.designation.reasonRequired);
+    setSaving(true);
+    try {
+      await api(`/spots/${spot.id}`, { method: 'PATCH', body: { designation, statusReason: designation === 'NONE' ? null : reason.trim() } });
+      toast.success(t.designation.saved);
+      onChanged();
+    } catch (e) {
+      if (!isApprovalPending(e)) toast.error(e instanceof ApiError ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
   };
   const days = spot.daysLeft;
   return (
@@ -134,12 +154,75 @@ function SpotLens({ spot, floorCode, onClose, onChanged }: { spot: MapSpot; floo
               <Button size="sm">{t.floors.newContract}</Button>
             </Link>
           )}
-          {perm('spots.edit') && (
-            <Button size="sm" variant="ghost" onClick={toggleService}>
-              {spot.isActive ? t.floors.setOutOfService : t.floors.setInService}
-            </Button>
-          )}
         </div>
+
+        {/* spot status: out of service / accessible / civil defense + reason */}
+        {(perm('spots.edit') || spot.designation !== 'NONE') && (
+          <section className="mt-5 rounded-input bg-sunken/60 p-3">
+            <h3 className="mb-2 flex items-center gap-1.5 text-[13px] font-bold text-muted">
+              <ShieldAlert className="size-3.5" aria-hidden />
+              {t.designation.title}
+            </h3>
+            {perm('spots.edit') ? (
+              <div className="grid gap-2">
+                <Select value={designation} onChange={(e) => setDesignation(e.target.value as SpotDesignation)} aria-label={t.designation.title} className="h-9 text-[13px]">
+                  {DESIGNATIONS.map((d) => (
+                    <option key={d} value={d}>
+                      {t.designation[d]}
+                    </option>
+                  ))}
+                </Select>
+                {designation !== 'NONE' && (
+                  <>
+                    <Input
+                      value={reason}
+                      onChange={(e) => {
+                        setReason(e.target.value);
+                        setReasonErr(null);
+                      }}
+                      placeholder={t.designation.reasonPh}
+                      aria-label={t.designation.reason}
+                      aria-invalid={Boolean(reasonErr)}
+                      maxLength={500}
+                      className="h-9 text-[13px]"
+                    />
+                    {reasonErr && <p className="text-[12px] font-semibold text-danger">{reasonErr}</p>}
+                  </>
+                )}
+                {dirty && (
+                  <Button size="sm" onClick={saveDesignation} disabled={saving} className="justify-self-start">
+                    <Save className="size-3.5" aria-hidden />
+                    {t.designation.save}
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <p className="text-[13px] font-semibold">{t.designation[spot.designation]}</p>
+            )}
+            {spot.designation !== 'NONE' && !dirty && (
+              <p className="mt-2 text-[12px] leading-relaxed text-muted">
+                {spot.statusReason && <span className="font-semibold text-fg">{spot.statusReason}</span>}
+                {spot.statusChangedAt && <> · {t.designation.changedOn} {fmtDate(spot.statusChangedAt, locale)}</>}
+                <br />
+                {t.designation.reservedNote}
+              </p>
+            )}
+            {!!detail?.designationLog?.length && (
+              <details className="mt-2 text-[12px]">
+                <summary className="cursor-pointer font-semibold text-muted">{t.designation.log}</summary>
+                <ul className="mt-1.5 space-y-1">
+                  {detail.designationLog.map((l, i) => (
+                    <li key={i} className="text-muted">
+                      <span className="font-semibold text-fg">{t.designation[l.designation]}</span>
+                      {l.reason ? ` — ${l.reason}` : ''} · {fmtDateTime(l.at, locale)}
+                      {l.by ? ` · ${l.by}` : ''}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </section>
+        )}
 
         <section className="mt-5">
           <h3 className="mb-3 flex items-center gap-1.5 text-[13px] font-bold text-muted">
@@ -445,7 +528,8 @@ export default function FloorPage({ params }: { params: Promise<{ code: string }
               />
               {/* legend / filters — glass over the plan */}
               <div className="glass absolute top-3 start-3 z-[20] flex max-w-[calc(100%-1.5rem)] flex-wrap gap-1 rounded-panel p-1" role="group" aria-label={t.floors.legend}>
-                {ALL.map((s) => {
+                {/* the main categories always show; the others only when this level has them */}
+                {ALL.filter((s) => ['AVAILABLE', 'RENTED_UNIT', 'RENTED_PAID'].includes(s) || (stats?.[s] ?? 0) > 0).map((s) => {
                   const on = visible.has(s);
                   return (
                     <button

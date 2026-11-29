@@ -6,7 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'motion/react';
 import { AlertTriangle, ArrowUpLeft, ArrowUpRight, CalendarClock, ClipboardCheck, Layers, UserMinus } from 'lucide-react';
 import { api } from '@/lib/api';
-import { fmtDate, fmtMoney, fmtMonth, fmtNumber, tenantName } from '@/lib/format';
+import { MONEY_HIDDEN, fmtDate, fmtMoney, fmtMonth, fmtNumber, tenantName } from '@/lib/format';
 import { D, EASE_OUT } from '@/lib/motion';
 import type { Contract, Floor, Paged } from '@/lib/types';
 import { Badge, ErrorState, Skeleton, cn } from '@/components/ui';
@@ -19,10 +19,10 @@ interface Dashboard {
   expiringThresholdDays: number;
   totals: {
     capacity: number; occupied: number; occupancyRate: number; vacant: number; tenants: number; activeContracts: number; expiringContracts: number; expiredContracts: number;
-    needsReview: number; belowMinimum: number; annualRevenue: number; monthlyRevenue: number; revenueAtRisk: number;
+    needsReview: number; belowMinimum: number; ejarMissing?: number; annualRevenue: number | null; monthlyRevenue: number | null; revenueAtRisk: number | null;
   };
   byFloor: { code: string; nameAr: string; nameEn: string; overbooked: number }[];
-  timeline: { month: string; contracts: number; amount: number }[];
+  timeline: { month: string; contracts: number; amount: number | null }[];
 }
 
 /** Twelve months laid out as a runway; each contract is a painted tick on the month it ends. */
@@ -154,6 +154,7 @@ export default function DashboardPage() {
         d.totals.expiredContracts > 0 && { icon: CalendarClock, tone: 'text-danger', n: d.totals.expiredContracts, text: t.dashboard.expiredRow, href: '/contracts?status=EXPIRED' },
         d.totals.needsReview > 0 && { icon: ClipboardCheck, tone: 'text-accent', n: d.totals.needsReview, text: t.dashboard.reviewRow, href: '/contracts?needsReview=true' },
         d.totals.belowMinimum > 0 && { icon: UserMinus, tone: 'text-warning', n: d.totals.belowMinimum, text: t.dashboard.belowRow, href: '/tenants' },
+        !!d.totals.ejarMissing && { icon: ClipboardCheck, tone: 'text-muted', n: d.totals.ejarMissing, text: t.ejar.missingRow, href: '/contracts?needsReview=ejar' },
         ...d.byFloor
           .filter((f) => f.overbooked > 0)
           .map((f) => ({ icon: Layers, tone: 'text-danger', n: f.overbooked, text: `${t.dashboard.overRow} (${locale === 'ar' ? f.nameAr : f.nameEn})`, href: `/floors/${f.code}` })),
@@ -223,11 +224,11 @@ export default function DashboardPage() {
                 {t.dashboard.revenueLine}
               </h2>
               <p className="font-sign mt-1 text-[26px] leading-none font-bold">
-                <Counter value={d.totals.annualRevenue} format={money} />
+                {d.totals.annualRevenue === null ? <span title={t.money.hiddenHint}>{MONEY_HIDDEN}</span> : <Counter value={d.totals.annualRevenue} format={money} />}
               </p>
               <p className="mt-2 text-[13px] opacity-90">
                 <b className="font-sign">{fmtMoney(d.totals.monthlyRevenue, locale)}</b> {t.dashboard.perMonth}.{' '}
-                {d.totals.revenueAtRisk > 0 ? (
+                {d.totals.revenueAtRisk === null ? null : d.totals.revenueAtRisk > 0 ? (
                   <>
                     <b className="font-sign">{fmtMoney(d.totals.revenueAtRisk, locale)}</b> {t.dashboard.atRiskLine}.
                   </>

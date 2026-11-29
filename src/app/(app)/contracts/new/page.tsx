@@ -7,12 +7,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ArrowLeft, Check, Plus, Trash2, X } from 'lucide-react';
 import { api, ApiError, isApprovalPending } from '@/lib/api';
-import { fmtMoney, fmtNumber, isoToday, tenantName } from '@/lib/format';
-import type { Contract, Floor, FloorMap, MapSpot, Paged, Settings, SpotKind, SpotStatus, SpotType, TenantListItem } from '@/lib/types';
+import { floorName, fmtMoney, MONEY_HIDDEN, fmtNumber, isoToday, tenantName } from '@/lib/format';
+import { SPOT_KINDS, SPOT_STATUSES, type Contract, type Floor, type FloorMap, type MapSpot, type Paged, type Settings, type SpotKind, type SpotStatus, type SpotType, type TenantListItem } from '@/lib/types';
 import { Badge, Button, Card, CardHeader, Checkbox, Field, Input, PageHeader, Select, Skeleton, Textarea, cn, DateInput } from '@/components/ui';
 import { FloorMapCanvas, SeatGrid } from '@/components/floor-map';
 import { Counter } from '@/components/motion-bits';
-import { useCan, useI18n } from '@/components/providers';
+import { useCan, usePerm, useI18n } from '@/components/providers';
+import { EjarUpload, needsEjar, type UploadedFile } from '@/components/ejar-upload';
 
 interface SpotRow {
   id: string;
@@ -51,7 +52,7 @@ function PlanPicker({ code, chosen, onToggle }: { code: string; chosen: Set<stri
     staleTime: Infinity,
     queryFn: async () => (await fetch(svgPath!).then((r) => r.text())).replace(/^[\s\S]*?<svg[^>]*>/, '').replace(/<\/svg>\s*$/, ''),
   });
-  const visible = useMemo(() => new Set<SpotStatus>(['AVAILABLE', 'RENTED', 'EXPIRING', 'EXPIRED', 'INACTIVE']), []);
+  const visible = useMemo(() => new Set<SpotStatus>(SPOT_STATUSES), []);
   const empty = useMemo(() => new Map(), []);
   if (!map.data) return <Skeleton className="h-[380px] rounded-sheet" />;
   const f = map.data.floor;
@@ -108,6 +109,9 @@ function Steps({ done }: { done: [boolean, boolean] }) {
 function NewContractForm() {
   const { t, locale } = useI18n();
   const can = useCan();
+  const { perm, loaded } = usePerm();
+  // only hide money once we know the user may not see it (no stars flash while loading)
+  const finance = perm('finance.view') || !loaded;
   const router = useRouter();
   const qc = useQueryClient();
   const sp = useSearchParams();
@@ -125,6 +129,8 @@ function NewContractForm() {
   const [pickFloor, setPickFloor] = useState('');
   const [notes, setNotes] = useState('');
   const [allowBelow, setAllowBelow] = useState(false);
+  const [ejar, setEjar] = useState<UploadedFile | null>(null);
+  const [ejarErr, setEjarErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -139,8 +145,10 @@ function NewContractForm() {
   const tenant = tenants.data?.items.find((x) => x.id === tenantId);
   const minSpots = tenant?.minSpots ?? settings.data?.minSpotsPerTenant ?? 2;
   const count = lines.length + allocs.reduce((a, x) => a + (x.quantity || 0), 0);
-  const priceOf = (l: Line) => (l.price !== '' ? Number(l.price) : l.kind === 'INCLUDED' ? 0 : settings.data?.pricing[spotMap.get(l.spotId)?.type ?? 'STANDARD'] ?? 0);
-  const allocPrice = (a: Alloc) => (a.price !== '' ? Number(a.price) : a.kind === 'INCLUDED' ? 0 : settings.data?.pricing.OUTSIDE ?? 0);
+  // included-with-office and free extras are never charged
+  const priceOf = (l: Line) => (l.kind !== 'PAID' ? 0 : l.price !== '' ? Number(l.price) : settings.data?.pricing[spotMap.get(l.spotId)?.type ?? 'STANDARD'] ?? 0);
+  const allocPrice = (a: Alloc) => (a.kind !== 'PAID' ? 0 : a.price !== '' ? Number(a.price) : settings.data?.pricing.OUTSIDE ?? 0);
+  const ejarRequired = needsEjar([...lines.map((l) => l.kind), ...allocs.filter((a) => a.quantity > 0).map((a) => a.kind)]);
   const total = lines.reduce((a, l) => a + priceOf(l), 0) + allocs.reduce((a, x) => a + allocPrice(x) * (x.quantity || 0), 0);
 
   const chosenIds = useMemo(() => new Set(lines.map((l) => l.spotId)), [lines]);
@@ -150,16 +158,20 @@ function NewContractForm() {
   const submit = async (status: 'ACTIVE' | 'DRAFT') => {
     setErr(null);
     if (!tenantId) return setErr(t.contracts.chooseTenant);
+    if (status === 'ACTIVE' && ejarRequired && !ejar) {
+      setEjarErr(t.ejar.required);
+      return setErr(t.ejar.required);
+    }
     setSaving(true);
     try {
       const c = await api<Contract>('/contracts', {
         method: 'POST',
         body: {
-          tenantId, startDate: start, endDate: end, status, notes: notes || null, allowBelowMinimum: allowBelow,
-          spots: lines.map((l) => ({ spotId: l.spotId, kind: l.kind, annualPrice: l.price === '' ? undefined : Number(l.price) })),
+          tenantId, startDate: start, endDate: end, status, notes: notes || null, allowBelowMinimum: allowBelow, ejarAttachmentId: ejar?.id,
+          spots: lines.map((l) => ({ spotId: l.spotId, kind: l.kind, annualPrice: l.kind !== 'PAID' || l.price === '' ? undefined : Number(l.price) })),
           allocations: allocs
             .filter((a) => a.quantity > 0)
-            .map((a) => ({ floorCode: a.floorCode, quantity: a.quantity, kind: a.kind, annualPrice: a.price === '' ? undefined : Number(a.price) })),
+            .map((a) => ({ floorCode: a.floorCode, quantity: a.quantity, kind: a.kind, annualPrice: a.kind !== 'PAID' || a.price === '' ? undefined : Number(a.price) })),
         },
       });
       toast.success(`${t.contracts.created}: ${c.number}`);
@@ -240,7 +252,8 @@ function NewContractForm() {
                         pickFloor === f.code ? 'bg-[var(--lv)] text-white shadow-e1' : 'bg-sunken text-fg hover:bg-border',
                       )}
                     >
-                      {f.code}
+                      {/* outdoor areas show their name ("External parking") instead of the internal code */}
+                      {f.kind === 'OUTDOOR' ? <span className="font-sans text-[13px]">{floorName(f, locale)}</span> : f.code}
                       <span className={cn('text-[12px]', pickFloor === f.code ? 'text-white/80' : 'text-muted')}>{byFloorCount.get(f.code)}</span>
                     </button>
                   ))}
@@ -291,18 +304,24 @@ function NewContractForm() {
                       <span className="text-xs text-muted">{s ? t.spotType[s.type] : ''}</span>
                       <div className="flex-1" />
                       <Select value={l.kind} onChange={(e) => setLines((ls) => ls.map((x, j) => (j === i ? { ...x, kind: e.target.value as SpotKind } : x)))} className="h-9 w-44">
-                        <option value="PAID">{t.kind.PAID}</option>
-                        <option value="INCLUDED">{t.kind.INCLUDED}</option>
+                        {SPOT_KINDS.map((k) => (
+                          <option key={k} value={k}>
+                            {t.kind[k]}
+                          </option>
+                        ))}
                       </Select>
-                      <Input
-                        type="number"
-                        min={0}
-                        placeholder={String(priceOf({ ...l, price: '' }))}
-                        value={l.price}
-                        onChange={(e) => setLines((ls) => ls.map((x, j) => (j === i ? { ...x, price: e.target.value } : x)))}
-                        className="h-9 w-32"
-                        title={t.contracts.price}
-                      />
+                      {finance && (
+                        <Input
+                          type="number"
+                          min={0}
+                          disabled={l.kind !== 'PAID'}
+                          placeholder={String(priceOf({ ...l, price: '' }))}
+                          value={l.kind !== 'PAID' ? '' : l.price}
+                          onChange={(e) => setLines((ls) => ls.map((x, j) => (j === i ? { ...x, price: e.target.value } : x)))}
+                          className="h-9 w-32"
+                          title={t.contracts.price}
+                        />
+                      )}
                       <Button variant="ghost" size="icon" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>
                         <X className="size-4" />
                       </Button>
@@ -326,26 +345,33 @@ function NewContractForm() {
             <div className="space-y-2 px-5 pb-5">
               {allocs.map((a, i) => (
                 <div key={i} className="flex flex-wrap items-center gap-2">
-                  <Select value={a.floorCode} onChange={(e) => setAllocs((x) => x.map((y, j) => (j === i ? { ...y, floorCode: e.target.value } : y)))} className="h-9 w-40">
+                  <Select value={a.floorCode} onChange={(e) => setAllocs((x) => x.map((y, j) => (j === i ? { ...y, floorCode: e.target.value } : y)))} className="h-9 w-48">
                     {floors.data?.map((f) => (
                       <option key={f.code} value={f.code}>
-                        {f.code}
+                        {floorName(f, locale)}
                       </option>
                     ))}
                   </Select>
                   <Input type="number" min={1} value={a.quantity} onChange={(e) => setAllocs((x) => x.map((y, j) => (j === i ? { ...y, quantity: Number(e.target.value) } : y)))} className="h-9 w-24" title={t.contracts.quantity} />
                   <Select value={a.kind} onChange={(e) => setAllocs((x) => x.map((y, j) => (j === i ? { ...y, kind: e.target.value as SpotKind } : y)))} className="h-9 w-44">
-                    <option value="PAID">{t.kind.PAID}</option>
-                    <option value="INCLUDED">{t.kind.INCLUDED}</option>
+                    {SPOT_KINDS.map((k) => (
+                      <option key={k} value={k}>
+                        {t.kind[k]}
+                      </option>
+                    ))}
                   </Select>
-                  <Input
-                    type="number"
-                    min={0}
-                    placeholder={String(allocPrice({ ...a, price: '' }))}
-                    value={a.price}
-                    onChange={(e) => setAllocs((x) => x.map((y, j) => (j === i ? { ...y, price: e.target.value } : y)))}
-                    className="h-9 w-32"
-                  />
+                  {finance && (
+                    <Input
+                      type="number"
+                      min={0}
+                      disabled={a.kind !== 'PAID'}
+                      placeholder={String(allocPrice({ ...a, price: '' }))}
+                      value={a.kind !== 'PAID' ? '' : a.price}
+                      onChange={(e) => setAllocs((x) => x.map((y, j) => (j === i ? { ...y, price: e.target.value } : y)))}
+                      className="h-9 w-32"
+                      title={t.contracts.price}
+                    />
+                  )}
                   <Button variant="ghost" size="icon" onClick={() => setAllocs((x) => x.filter((_, j) => j !== i))}>
                     <Trash2 className="size-4" />
                   </Button>
@@ -383,8 +409,8 @@ function NewContractForm() {
               </div>
               <div className="flex justify-between border-t border-border pt-2">
                 <dt className="text-muted">{t.contracts.estimated}</dt>
-                <dd className="font-sign text-[1.5rem] leading-none font-bold">
-                  <Counter value={total} format={moneyFmt} />
+                <dd className="font-sign text-[1.5rem] leading-none font-bold" title={finance ? undefined : t.money.hiddenHint}>
+                  {finance ? <Counter value={total} format={moneyFmt} /> : MONEY_HIDDEN}
                 </dd>
               </div>
             </dl>
@@ -392,6 +418,19 @@ function NewContractForm() {
               <div className="mt-3">
                 <Checkbox label={t.contracts.allowBelow} checked={allowBelow} onChange={setAllowBelow} />
               </div>
+            )}
+            {ejarRequired && (
+              <EjarUpload
+                className="mt-4"
+                required
+                value={ejar}
+                error={ejarErr}
+                onChange={(f) => {
+                  setEjar(f);
+                  setEjarErr(null);
+                  setErr(null);
+                }}
+              />
             )}
             {err && <p className="mt-3 rounded-xl bg-red-500/10 p-2.5 text-xs text-red-600 dark:text-red-300">{err}</p>}
             <Button className="mt-4 w-full" loading={saving} disabled={!tenantId || !count} onClick={() => submit('ACTIVE')}>

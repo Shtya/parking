@@ -19,26 +19,28 @@ enum Role {
 }
 
 model User {
-  id               String         @id @default(cuid())
-  email            String         @unique
-  name             String
-  phone            String?
-  passwordHash     String
-  role             Role           @default(STAFF)
-  locale           String         @default("ar")
-  isActive         Boolean        @default(true)
-  receiveReminders Boolean        @default(true)
-  lastLoginAt      DateTime?
-  createdAt        DateTime       @default(now())
-  updatedAt        DateTime       @updatedAt
-  refreshTokens    RefreshToken[]
-  notifications    Notification[]
-  auditLogs        AuditLog[]
-  importBatches    ImportBatch[]
-  permissions      UserPermission[]  @relation("UserPermissions")
-  approverFor      UserPermission[]  @relation("PermissionApprover")
-  approvalRequests ApprovalRequest[] @relation("ApprovalRequester")
-  approvalsToDecide ApprovalRequest[] @relation("ApprovalApprover")
+  id                String               @id @default(cuid())
+  email             String               @unique
+  name              String
+  phone             String?
+  passwordHash      String
+  role              Role                 @default(STAFF)
+  locale            String               @default("ar")
+  isActive          Boolean              @default(true)
+  receiveReminders  Boolean              @default(true)
+  department        String? // e.g. LEASING | FINANCE | MANAGEMENT | SECURITY (permission template it was created from)
+  lastLoginAt       DateTime?
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+  refreshTokens     RefreshToken[]
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+  importBatches     ImportBatch[]
+  permissions       UserPermission[]     @relation("UserPermissions")
+  approverFor       UserPermission[]     @relation("PermissionApprover")
+  approvalRequests  ApprovalRequest[]    @relation("ApprovalRequester")
+  approvalsToDecide ApprovalRequest[]    @relation("ApprovalApprover")
+  attachments       ContractAttachment[]
 }
 
 model RefreshToken {
@@ -61,12 +63,12 @@ enum FloorKind {
 }
 
 model Floor {
-  id               String       @id @default(cuid())
-  code             String       @unique // B2, B1, GF, MF, 1F, 2F, YARD, SHADED
+  id               String               @id @default(cuid())
+  code             String               @unique // B2, B1, GF, MF, 1F, 2F, YARD, SHADED
   nameAr           String
   nameEn           String
-  level            Int          @unique // sort order (B2 = -2 …)
-  kind             FloorKind    @default(INDOOR)
+  level            Int                  @unique // sort order (B2 = -2 …)
+  kind             FloorKind            @default(INDOOR)
   svgPath          String? // /floors/B1.svg (served by the web app)
   viewBox          Json? // [x, y, w, h] in SVG units
   officialCapacity Int? // capacity as per the management statement
@@ -74,32 +76,41 @@ model Floor {
   notes            String?
   spots            Spot[]
   allocations      ContractAllocation[]
-  createdAt        DateTime     @default(now())
-  updatedAt        DateTime     @updatedAt
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
 }
 
 enum SpotType {
   STANDARD // basement / ground / mezzanine
   VIP // first floor
-  SHADED // outdoor shaded
   OUTSIDE // open yard
 }
 
+enum SpotDesignation {
+  NONE // normal, rentable
+  OUT_OF_SERVICE // خارج الخدمة
+  ACCESSIBLE // ذوي الاحتياجات
+  CIVIL_DEFENSE // آليات الدفاع المدني
+}
+
 model Spot {
-  id            String         @id @default(cuid())
-  floorId       String
-  label         String // printed number, e.g. "45" or duplicated "33B"
-  number        Int?
-  type          SpotType       @default(STANDARD)
+  id              String          @id @default(cuid())
+  floorId         String
+  label           String // printed number, e.g. "45" or duplicated "33B"
+  number          Int?
+  type            SpotType        @default(STANDARD)
   /// { points: [[x,y]...], cx, cy } in floor SVG units — null = not placed on the map yet
-  geometry      Json?
-  geometrySource String? // carstop | inferred | divider-pair | manual
-  isActive      Boolean        @default(true) // false = out of service
-  notes         String?
-  floor         Floor          @relation(fields: [floorId], references: [id], onDelete: Cascade)
-  contractSpots ContractSpot[]
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
+  geometry        Json?
+  geometrySource  String? // carstop | inferred | divider-pair | manual
+  isActive        Boolean         @default(true) // false = not rentable (designation ≠ NONE) — kept in sync by the API
+  designation     SpotDesignation @default(NONE)
+  statusReason    String? // why it is reserved / out of service
+  statusChangedAt DateTime?
+  notes           String?
+  floor           Floor           @relation(fields: [floorId], references: [id], onDelete: Cascade)
+  contractSpots   ContractSpot[]
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
 
   @@unique([floorId, label])
   @@index([floorId])
@@ -113,22 +124,25 @@ enum TenantStatus {
 }
 
 model Tenant {
-  id          String          @id @default(cuid())
-  nameAr      String
-  nameEn      String?
-  code        String?         @unique // short name e.g. KPMG, SRF
-  officeUnits String? // free text as in the statement ("903/904/905")
-  email       String?
-  phone       String?
-  crNumber    String? // commercial registration
-  minSpots    Int             @default(2)
-  status      TenantStatus    @default(ACTIVE)
-  notes       String?
-  contacts    TenantContact[]
-  contracts   Contract[]
-  units       OfficeUnit[]
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
+  id            String          @id @default(cuid())
+  nameAr        String
+  nameEn        String?
+  code          String?         @unique // short name e.g. KPMG, SRF
+  officeUnits   String? // free text as in the statement ("903/904/905")
+  email         String?
+  phone         String?
+  crNumber      String? // commercial registration
+  minSpots      Int             @default(2)
+  status        TenantStatus    @default(ACTIVE)
+  notes         String?
+  archivedAt    DateTime? // soft delete: hidden from active lists, kept for history
+  archivedById  String?
+  archiveReason String?
+  contacts      TenantContact[]
+  contracts     Contract[]
+  units         OfficeUnit[]
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
 
   @@index([nameAr])
 }
@@ -180,32 +194,37 @@ enum ContractStatus {
 enum SpotKind {
   INCLUDED // comes with the office lease (no extra charge)
   PAID // extra rented parking
+  FREE // extra, not charged
 }
 
 model Contract {
-  id           String               @id @default(cuid())
-  number       String               @unique // PK-2026-0001
-  tenantId     String
-  startDate    DateTime             @db.Date
-  endDate      DateTime             @db.Date
-  status       ContractStatus       @default(ACTIVE)
-  annualAmount Decimal              @default(0) @db.Decimal(12, 2)
-  currency     String               @default("SAR")
-  needsReview  Boolean              @default(false) // imported with missing data (price/dates)
-  notes        String?
-  renewedFromId String?             @unique
-  renewedFrom  Contract?            @relation("Renewal", fields: [renewedFromId], references: [id])
-  renewedBy    Contract?            @relation("Renewal")
-  terminatedAt DateTime?
+  id                String                 @id @default(cuid())
+  number            String                 @unique // PK-2026-0001
+  tenantId          String
+  startDate         DateTime               @db.Date
+  endDate           DateTime               @db.Date
+  status            ContractStatus         @default(ACTIVE)
+  annualAmount      Decimal                @default(0) @db.Decimal(12, 2)
+  currency          String                 @default("SAR")
+  needsReview       Boolean                @default(false) // imported with missing data (price/dates)
+  notes             String?
+  renewedFromId     String?                @unique
+  renewedFrom       Contract?              @relation("Renewal", fields: [renewedFromId], references: [id])
+  renewedBy         Contract?              @relation("Renewal")
+  terminatedAt      DateTime?
   terminationReason String?
-  importBatchId String?
-  tenant       Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  spots        ContractSpot[]
-  allocations  ContractAllocation[]
-  deliveries   NotificationDelivery[]
-  notifications Notification[]
-  createdAt    DateTime             @default(now())
-  updatedAt    DateTime             @updatedAt
+  importBatchId     String?
+  archivedAt        DateTime? // soft delete
+  archivedById      String?
+  archiveReason     String?
+  tenant            Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  spots             ContractSpot[]
+  allocations       ContractAllocation[]
+  attachments       ContractAttachment[]
+  deliveries        NotificationDelivery[]
+  notifications     Notification[]
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
 
   @@index([tenantId])
   @@index([status, endDate])
@@ -395,4 +414,27 @@ model ApprovalRequest {
 
   @@index([approverId, status])
   @@index([requesterId, status])
+}
+
+enum AttachmentKind {
+  EJAR // signed contract copy from the Ejar platform (PDF)
+  OTHER
+}
+
+/// Files are stored in the database (small PDFs) so the app needs no extra storage service.
+/// Uploaded first (contractId null), then linked when the contract is created or edited.
+model ContractAttachment {
+  id           String         @id @default(cuid())
+  contractId   String?
+  kind         AttachmentKind @default(EJAR)
+  fileName     String
+  mimeType     String
+  size         Int
+  data         Bytes
+  uploadedById String?
+  createdAt    DateTime       @default(now())
+  contract     Contract?      @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  uploadedBy   User?          @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([contractId])
 }

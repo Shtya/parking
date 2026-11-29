@@ -1,11 +1,11 @@
-import { Prisma, Role, SpotType, ContractStatus } from '@prisma/client';
+import { Prisma, Role, SpotType, ContractStatus, SpotDesignation } from '@prisma/client';
 import { z } from '../lib/zod';
 import { prisma } from '../lib/prisma';
 import { createRouter, route, IdParams } from '../lib/route';
-import { notFound } from '../lib/errors';
+import { badRequest, conflict, notFound } from '../lib/errors';
 import { audit } from '../lib/audit';
 import { isoDate } from '../lib/dates';
-import { computeSpotStates, summarize } from './spot-status';
+import { SPOT_STATUSES, computeSpotStates, summarize } from './spot-status';
 
 export const floorsRouter = createRouter();
 export const spotsRouter = createRouter();
@@ -24,7 +24,7 @@ route(floorsRouter, '/api/floors', { method: 'get', path: '/', tag: 'Floors', su
   const [floors, states, allocations] = await Promise.all([
     prisma.floor.findMany({ orderBy: { level: 'asc' }, include: { spots: { select: { id: true } } } }),
     computeSpotStates(),
-    prisma.contractAllocation.groupBy({ by: ['floorId'], _sum: { quantity: true }, where: { contract: { status: ContractStatus.ACTIVE } } }),
+    prisma.contractAllocation.groupBy({ by: ['floorId'], _sum: { quantity: true }, where: { contract: { status: ContractStatus.ACTIVE, archivedAt: null } } }),
   ]);
   return floors.map(({ spots, ...f }) => ({
     ...f,
@@ -45,11 +45,14 @@ route(
       prisma.spot.findMany({ where: { floorId: floor.id }, orderBy: [{ number: 'asc' }, { label: 'asc' }] }),
       computeSpotStates({ floorId: floor.id }),
       prisma.contractAllocation.findMany({
-        where: { floorId: floor.id, contract: { status: ContractStatus.ACTIVE } },
+        where: { floorId: floor.id, contract: { status: ContractStatus.ACTIVE, archivedAt: null } },
         include: { contract: { select: { id: true, number: true, endDate: true, tenant: { select: { id: true, nameAr: true, nameEn: true, code: true } } } } },
       }),
     ]);
-    const list = spots.map((s) => ({ id: s.id, label: s.label, number: s.number, type: s.type, geometry: s.geometry, geometrySource: s.geometrySource, isActive: s.isActive, notes: s.notes, ...states.get(s.id)! }));
+    const list = spots.map((s) => ({
+      id: s.id, label: s.label, number: s.number, type: s.type, geometry: s.geometry, geometrySource: s.geometrySource,
+      isActive: s.isActive, designation: s.designation, statusReason: s.statusReason, statusChangedAt: s.statusChangedAt, notes: s.notes, ...states.get(s.id)!,
+    }));
     return {
       floor,
       stats: summarize(list),
@@ -80,7 +83,7 @@ route(
     method: 'get', path: '/', tag: 'Spots', summary: 'Search spots (filter by floor, status, tenant)',
     query: z.object({
       floor: z.string().optional(),
-      status: z.enum(['AVAILABLE', 'RENTED', 'EXPIRING', 'EXPIRED', 'INACTIVE']).optional(),
+      status: z.enum([...SPOT_STATUSES, 'RENTED']).optional(),
       type: z.nativeEnum(SpotType).optional(),
       tenantId: z.string().optional(),
       q: z.string().optional(),
@@ -98,7 +101,7 @@ route(
     ]);
     return spots
       .map(({ geometry, ...s }) => ({ ...s, hasGeometry: Boolean(geometry), ...states.get(s.id)! }))
-      .filter((s) => (!query.status || s.status === query.status) && (!query.tenantId || s.tenant?.id === query.tenantId));
+      .filter((s) => (!query.status || s.status === query.status || (query.status === 'RENTED' && s.status.startsWith('RENTED_'))) && (!query.tenantId || s.tenant?.id === query.tenantId));
   },
 );
 
@@ -114,11 +117,18 @@ route(spotsRouter, '/api/spots', { method: 'get', path: '/:id', tag: 'Spots', su
     },
   });
   if (!spot) throw notFound('Spot');
+  // designation changes (out of service / accessible / civil defense) with their reasons
+  const designationLog = await prisma.auditLog.findMany({
+    where: { entity: 'Spot', entityId: spot.id, action: 'DESIGNATE' },
+    orderBy: { createdAt: 'desc' }, take: 20,
+    include: { user: { select: { name: true } } },
+  });
   const state = (await computeSpotStates({ id: spot.id })).get(spot.id)!;
   const { contractSpots, ...rest } = spot;
   return {
     ...rest,
     ...state,
+    designationLog: designationLog.map((l) => ({ at: l.createdAt, by: l.user?.name ?? null, ...(l.data as { designation: SpotDesignation; reason: string | null }) })),
     history: contractSpots.map((cs) => ({
       kind: cs.kind,
       annualPrice: cs.annualPrice,
@@ -143,7 +153,7 @@ route(spotsRouter, '/api/spots', { method: 'post', path: '/', tag: 'Spots', summ
   const spot = await prisma.spot.create({
     data: {
       floorId: floor.id, label: body.label, number: Number.isNaN(n) ? null : n,
-      type: body.type ?? (floor.code === '1F' ? SpotType.VIP : floor.code === 'YARD' ? SpotType.OUTSIDE : floor.code === 'SHADED' ? SpotType.SHADED : SpotType.STANDARD),
+      type: body.type ?? (floor.code === '1F' ? SpotType.VIP : floor.code === 'YARD' ? SpotType.OUTSIDE : SpotType.STANDARD),
       geometry: body.geometry ?? undefined, geometrySource: body.geometry ? 'manual' : null, notes: body.notes,
     },
   });
@@ -154,11 +164,32 @@ route(spotsRouter, '/api/spots', { method: 'post', path: '/', tag: 'Spots', summ
 route(
   spotsRouter, '/api/spots',
   {
-    method: 'patch', path: '/:id', tag: 'Spots', summary: 'Update spot (label, type, geometry, active flag)', permission: 'spots.edit', params: IdParams,
-    body: z.object({ label: z.string().min(1).max(10), type: z.nativeEnum(SpotType), geometry: Geometry.nullable(), isActive: z.boolean(), notes: z.string().nullable() }).partial(),
+    method: 'patch', path: '/:id', tag: 'Spots', summary: 'Update spot (label, type, geometry, designation + reason)', permission: 'spots.edit', params: IdParams,
+    description: 'designation: NONE (rentable) | OUT_OF_SERVICE | ACCESSIBLE (ذوي الاحتياجات) | CIVIL_DEFENSE (آليات الدفاع المدني). A reason is required for anything but NONE. "isActive" is kept for older clients (false = OUT_OF_SERVICE).',
+    body: z
+      .object({
+        label: z.string().min(1).max(10), type: z.nativeEnum(SpotType), geometry: Geometry.nullable(), isActive: z.boolean(), notes: z.string().nullable(),
+        designation: z.nativeEnum(SpotDesignation), statusReason: z.string().trim().max(500).nullable(),
+      })
+      .partial(),
   },
   async ({ params, body, user }) => {
-    const data: Record<string, unknown> = { ...body };
+    const { isActive, designation: wanted, statusReason, ...rest } = body;
+    const data: Record<string, unknown> = { ...rest };
+    const designation = wanted ?? (isActive === undefined ? undefined : isActive ? SpotDesignation.NONE : SpotDesignation.OUT_OF_SERVICE);
+    if (designation !== undefined) {
+      const reason = statusReason?.trim() || null;
+      if (designation !== SpotDesignation.NONE && !reason) throw badRequest('Write the reason / note for this spot status', undefined, 'REASON_REQUIRED');
+      if (designation === SpotDesignation.ACCESSIBLE || designation === SpotDesignation.CIVIL_DEFENSE) {
+        // reserved spots cannot stay rented: end or move the contract first
+        const rented = await prisma.contractSpot.findFirst({
+          where: { spotId: params.id, contract: { status: { in: [ContractStatus.ACTIVE, ContractStatus.DRAFT] }, archivedAt: null } },
+          select: { contract: { select: { number: true, tenant: { select: { nameAr: true } } } } },
+        });
+        if (rented) throw conflict(`Spot is rented in ${rented.contract.number} (${rented.contract.tenant.nameAr}) — free it before reserving it`, undefined, 'SPOT_RENTED');
+      }
+      Object.assign(data, { designation, isActive: designation === SpotDesignation.NONE, statusReason: designation === SpotDesignation.NONE ? null : reason, statusChangedAt: new Date() });
+    } else if (statusReason !== undefined) data.statusReason = statusReason;
     if (body.label) {
       const n = parseInt(body.label, 10);
       data.number = Number.isNaN(n) ? null : n;
@@ -168,7 +199,8 @@ route(
       data.geometrySource = body.geometry ? 'manual' : null;
     }
     const spot = await prisma.spot.update({ where: { id: params.id }, data });
-    await audit(user.id, 'UPDATE', 'Spot', spot.id, body);
+    if (designation !== undefined) await audit(user.id, 'DESIGNATE', 'Spot', spot.id, { designation: spot.designation, reason: spot.statusReason });
+    else await audit(user.id, 'UPDATE', 'Spot', spot.id, body);
     return spot;
   },
 );

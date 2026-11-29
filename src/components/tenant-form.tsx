@@ -32,7 +32,6 @@ const clean = (v: TenantFormValue) => ({
   officeUnits: v.officeUnits || null,
   email: v.email || null,
   phone: v.phone || null,
-  crNumber: v.crNumber || null,
   minSpots: v.minSpots,
   status: v.status,
   notes: v.notes || null,
@@ -98,25 +97,22 @@ export function TenantFormModal({ open, onClose, initial }: { open: boolean; onC
         <Field label={`${t.tenants.nameAr} *`}>
           <Input required minLength={2} value={v.nameAr} onChange={(e) => set('nameAr', e.target.value)} />
         </Field>
-        <Field label={t.tenants.nameEn}>
+        <Field label={`${t.tenants.nameEn} (${t.tenants.optional})`}>
           <Input dir="ltr" value={v.nameEn ?? ''} onChange={(e) => set('nameEn', e.target.value)} />
         </Field>
-        <Field label={t.tenants.code}>
-          <Input dir="ltr" value={v.code ?? ''} onChange={(e) => set('code', e.target.value.toUpperCase())} maxLength={30} />
+        <Field label={`${t.tenants.code} *`}>
+          <Input dir="ltr" required value={v.code ?? ''} onChange={(e) => set('code', e.target.value.toUpperCase())} maxLength={30} />
         </Field>
-        <Field label={t.tenants.units}>
-          <Input value={v.officeUnits ?? ''} onChange={(e) => set('officeUnits', e.target.value)} placeholder="903/904" />
+        <Field label={`${t.tenants.units} *`}>
+          <Input required value={v.officeUnits ?? ''} onChange={(e) => set('officeUnits', e.target.value)} placeholder="903/904" />
         </Field>
-        <Field label={t.common.email}>
-          <Input dir="ltr" type="email" value={v.email ?? ''} onChange={(e) => set('email', e.target.value)} />
+        <Field label={`${t.tenants.repEmail} *`}>
+          <Input dir="ltr" type="email" required value={v.email ?? ''} onChange={(e) => set('email', e.target.value)} />
         </Field>
-        <Field label={t.common.phone}>
-          <Input dir="ltr" value={v.phone ?? ''} onChange={(e) => set('phone', e.target.value)} />
+        <Field label={`${t.tenants.repPhone} *`}>
+          <Input dir="ltr" type="tel" required minLength={5} value={v.phone ?? ''} onChange={(e) => set('phone', e.target.value)} placeholder="05xxxxxxxx" />
         </Field>
-        <Field label={t.tenants.cr}>
-          <Input dir="ltr" value={v.crNumber ?? ''} onChange={(e) => set('crNumber', e.target.value)} />
-        </Field>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3 sm:col-span-2 sm:max-w-[calc(50%-0.5rem)]">
           <Field label={t.tenants.minSpots}>
             <Input type="number" min={1} max={100} value={v.minSpots} onChange={(e) => set('minSpots', Number(e.target.value))} />
           </Field>

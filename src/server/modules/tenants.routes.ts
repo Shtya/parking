@@ -2,7 +2,8 @@ import { Role, TenantStatus, ContractStatus, type Prisma } from '@prisma/client'
 import { z } from '../lib/zod';
 import { prisma } from '../lib/prisma';
 import { createRouter, route, IdParams, Pagination, paginate } from '../lib/route';
-import { conflict, notFound } from '../lib/errors';
+import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
+import { can } from '../lib/permissions';
 import { audit } from '../lib/audit';
 import { isoDate, today, daysBetween } from '../lib/dates';
 
@@ -24,14 +25,21 @@ const ContactInput = z
   })
   .openapi('TenantContactInput');
 
+/**
+ * Tenant form (client feedback 26/11):
+ *  nameAr = name as written in the contract (required) · nameEn = optional
+ *  code   = short name (required)
+ *  email / phone = the authorised representative of the company (required)
+ *  crNumber is no longer asked for (kept in the database for older records)
+ */
 const TenantInput = z
   .object({
-    nameAr: z.string().min(2),
+    nameAr: z.string().trim().min(2),
     nameEn: z.string().nullable().optional(),
-    code: z.string().max(30).nullable().optional().transform((v) => (v ? v.trim().toUpperCase() : v)),
+    code: z.string().trim().min(1).max(30).transform((v) => v.toUpperCase()),
     officeUnits: z.string().nullable().optional(),
-    email: optEmail,
-    phone: z.string().max(30).nullable().optional(),
+    email: z.string().trim().email(),
+    phone: z.string().trim().min(5).max(30),
     crNumber: z.string().max(30).nullable().optional(),
     minSpots: z.number().int().min(1).max(100).default(2),
     status: z.nativeEnum(TenantStatus).default(TenantStatus.ACTIVE),
@@ -42,9 +50,13 @@ const TenantInput = z
 
 route(
   tenantsRouter, BASE,
-  { method: 'get', path: '/', tag: 'Tenants', summary: 'List tenants with active spot counts', query: Pagination.extend({ status: z.nativeEnum(TenantStatus).optional() }) },
+  {
+    method: 'get', path: '/', tag: 'Tenants', summary: 'List tenants with active spot counts',
+    query: Pagination.extend({ status: z.nativeEnum(TenantStatus).optional(), archived: z.enum(['true', 'false']).default('false') }),
+  },
   async ({ query }) => {
     const where: Prisma.TenantWhereInput = {
+      archivedAt: query.archived === 'true' ? { not: null } : null,
       ...(query.status ? { status: query.status } : {}),
       ...(query.q
         ? { OR: [{ nameAr: { contains: query.q, mode: 'insensitive' } }, { nameEn: { contains: query.q, mode: 'insensitive' } }, { code: { contains: query.q, mode: 'insensitive' } }, { officeUnits: { contains: query.q } }] }
@@ -57,7 +69,7 @@ route(
         include: {
           contacts: { where: { isPrimary: true }, take: 1 },
           contracts: {
-            where: { status: ContractStatus.ACTIVE },
+            where: { status: ContractStatus.ACTIVE, archivedAt: null },
             select: { id: true, number: true, endDate: true, needsReview: true, _count: { select: { spots: true } }, allocations: { select: { quantity: true } } },
           },
         },
@@ -94,6 +106,7 @@ route(tenantsRouter, BASE, { method: 'get', path: '/:id', tag: 'Tenants', summar
       contacts: { orderBy: [{ isPrimary: 'desc' }, { name: 'asc' }] },
       units: true,
       contracts: {
+        where: { archivedAt: null },
         orderBy: { startDate: 'desc' },
         include: {
           spots: { include: { spot: { select: { id: true, label: true, type: true, floor: { select: { code: true, nameAr: true, nameEn: true } } } } } },
@@ -119,12 +132,52 @@ route(tenantsRouter, BASE, { method: 'patch', path: '/:id', tag: 'Tenants', summ
   return t;
 });
 
-route(tenantsRouter, BASE, { method: 'delete', path: '/:id', tag: 'Tenants', summary: 'Delete tenant (only without contracts)', permission: 'tenants.delete', params: IdParams }, async ({ params, user }) => {
-  const count = await prisma.contract.count({ where: { tenantId: params.id } });
-  if (count) throw conflict('Tenant has contracts — set status to INACTIVE instead');
-  await prisma.tenant.delete({ where: { id: params.id } });
-  await audit(user.id, 'DELETE', 'Tenant', params.id);
-  return undefined;
+const ArchiveInput = z.object({ ids: z.array(z.string()).min(1).max(500), reason: z.string().trim().min(2).max(500) });
+
+/**
+ * Soft delete: the tenant leaves the active list; tenant, contracts, contacts and history stay in the archive.
+ * A tenant with a running (active / draft) contract cannot be archived — cancel or archive the contract first.
+ */
+async function archiveTenants(ids: string[], reason: string, userId: string) {
+  const tenants = await prisma.tenant.findMany({
+    where: { id: { in: ids }, archivedAt: null },
+    select: { id: true, nameAr: true, contracts: { where: { status: { in: [ContractStatus.ACTIVE, ContractStatus.DRAFT] }, archivedAt: null }, select: { number: true } } },
+  });
+  const blocked = tenants.filter((t) => t.contracts.length);
+  if (blocked.length)
+    throw conflict(
+      'Cancel or delete the running contracts of these tenants first',
+      blocked.map((t) => ({ tenant: t.nameAr, contracts: t.contracts.map((c) => c.number) })),
+      'TENANT_HAS_ACTIVE_CONTRACTS',
+    );
+  await prisma.tenant.updateMany({ where: { id: { in: tenants.map((t) => t.id) } }, data: { archivedAt: new Date(), archivedById: userId, archiveReason: reason, status: TenantStatus.INACTIVE } });
+  await audit(userId, 'ARCHIVE', 'Tenant', null, { ids: tenants.map((t) => t.id), names: tenants.map((t) => t.nameAr), reason });
+  return { archived: tenants.length };
+}
+
+route(
+  tenantsRouter, BASE,
+  { method: 'post', path: '/archive', tag: 'Tenants', summary: 'Delete (archive) one or more tenants — kept in the archive for history', permission: 'tenants.delete', body: ArchiveInput, status: 200 },
+  async ({ body, user }) => archiveTenants(body.ids, body.reason, user.id),
+);
+
+route(
+  tenantsRouter, BASE,
+  { method: 'delete', path: '/:id', tag: 'Tenants', summary: 'Delete (archive) a tenant', permission: 'tenants.delete', params: IdParams, query: z.object({ reason: z.string().optional() }) },
+  async ({ params, query, user }) => {
+    await archiveTenants([params.id], query.reason || 'deleted', user.id);
+    return undefined;
+  },
+);
+
+route(tenantsRouter, BASE, { method: 'post', path: '/:id/restore', tag: 'Tenants', summary: 'Restore an archived tenant', params: IdParams, status: 200 }, async ({ params, user }) => {
+  if (!(await can(user, 'tenants.delete'))) throw forbidden();
+  const t = await prisma.tenant.findUnique({ where: { id: params.id } });
+  if (!t) throw notFound('Tenant');
+  if (!t.archivedAt) throw badRequest('Tenant is not archived');
+  const r = await prisma.tenant.update({ where: { id: params.id }, data: { archivedAt: null, archivedById: null, archiveReason: null, status: TenantStatus.ACTIVE } });
+  await audit(user.id, 'RESTORE', 'Tenant', params.id, { nameAr: t.nameAr });
+  return r;
 });
 
 // ── contacts ──

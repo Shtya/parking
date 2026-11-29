@@ -15,13 +15,24 @@ const LABELS: Record<PermissionKey, Summary> = {
   'contracts.create': { ar: 'إنشاء عقد', en: 'Create contract' },
   'contracts.update': { ar: 'تعديل عقد', en: 'Edit contract' },
   'contracts.renew': { ar: 'تجديد عقد', en: 'Renew contract' },
-  'contracts.terminate': { ar: 'إنهاء عقد', en: 'Terminate contract' },
+  'contracts.terminate': { ar: 'إلغاء عقد', en: 'Cancel contract' },
+  'contracts.delete': { ar: 'حذف (أرشفة) عقود', en: 'Delete (archive) contracts' },
   'tenants.create': { ar: 'إضافة مستأجر', en: 'Add tenant' },
   'tenants.update': { ar: 'تعديل بيانات مستأجر', en: 'Edit tenant' },
   'tenants.delete': { ar: 'حذف مستأجر', en: 'Delete tenant' },
   'spots.edit': { ar: 'تعديل الأماكن / المخطط', en: 'Edit spots / layout' },
   'imports.commit': { ar: 'اعتماد استيراد Excel', en: 'Commit Excel import' },
   'settings.update': { ar: 'تعديل الإعدادات', en: 'Change settings' },
+  'finance.view': { ar: 'عرض البيانات المالية', en: 'View financial data' },
+  'attachments.view': { ar: 'عرض المرفقات', en: 'View attachments' },
+  'attachments.download': { ar: 'تحميل المرفقات', en: 'Download attachments' },
+};
+
+const DESIGNATION: Record<string, Summary> = {
+  NONE: { ar: 'إعادة للخدمة', en: 'back in service' },
+  OUT_OF_SERVICE: { ar: 'خارج الخدمة', en: 'out of service' },
+  ACCESSIBLE: { ar: 'مواقف ذوي الاحتياجات', en: 'accessible parking' },
+  CIVIL_DEFENSE: { ar: 'مواقف آليات الدفاع المدني', en: 'civil defense vehicles' },
 };
 export const permissionLabel = (p: PermissionKey) => LABELS[p];
 
@@ -45,6 +56,11 @@ async function describe(permission: PermissionKey, params: Bag, body: Bag): Prom
         en: `${tenant?.nameEn ?? tenant?.nameAr ?? '—'} — ${n} spot(s), from ${body.startDate ?? ''}`,
       });
     }
+    if ((permission === 'contracts.delete' || permission === 'tenants.delete') && Array.isArray(body.ids)) {
+      const n = body.ids.length;
+      const why = body.reason ? ` — ${String(body.reason)}` : '';
+      return join({ ar: `${iso(n)} ${permission === 'contracts.delete' ? 'عقد' : 'مستأجر'}${why}`, en: `${n} ${permission === 'contracts.delete' ? 'contract(s)' : 'tenant(s)'}${why}` });
+    }
     if (permission.startsWith('contracts.') && params.id) {
       const c = await prisma.contract.findUnique({ where: { id: String(params.id) }, select: { number: true, tenant: { select: { nameAr: true, nameEn: true } } } });
       const reason = permission === 'contracts.terminate' && body.reason ? ` — ${String(body.reason)}` : '';
@@ -61,7 +77,10 @@ async function describe(permission: PermissionKey, params: Bag, body: Bag): Prom
       if (Array.isArray(body.items)) return join({ ar: `حفظ مواضع ${iso(body.items.length)} مكان على المخطط`, en: `save ${body.items.length} spot position(s) on the plan` });
       if (params.id) {
         const sp = await prisma.spot.findUnique({ where: { id: String(params.id) }, select: { label: true, floor: { select: { code: true } } } });
-        const flag = body.isActive === false ? { ar: ' — إيقاف عن الخدمة', en: ' — out of service' } : body.isActive === true ? { ar: ' — إعادة للخدمة', en: ' — back in service' } : { ar: '', en: '' };
+        const key = typeof body.designation === 'string' ? body.designation : body.isActive === false ? 'OUT_OF_SERVICE' : body.isActive === true ? 'NONE' : null;
+        const d = key ? DESIGNATION[key] : null;
+        const why = body.statusReason ? ` (${String(body.statusReason)})` : '';
+        const flag = d ? { ar: ` — ${d.ar}${why}`, en: ` — ${d.en}${why}` } : { ar: '', en: '' };
         return join(sp ? { ar: `${iso(`${sp.floor.code}-${sp.label}`)}${flag.ar}`, en: `${sp.floor.code}-${sp.label}${flag.en}` } : null);
       }
       return join({ ar: `${body.floorCode ?? ''}-${body.label ?? ''}`, en: `${body.floorCode ?? ''}-${body.label ?? ''}` });

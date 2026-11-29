@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowUpLeft, ArrowUpRight, Layers } from 'lucide-react';
 import { api } from '@/lib/api';
 import { fmtNumber, floorName } from '@/lib/format';
-import type { Floor } from '@/lib/types';
+import { SPOT_STATUSES, type Floor } from '@/lib/types';
 import { ErrorState, LevelSign, PageHeader, Skeleton, StatusSwatch, cn } from '@/components/ui';
 import { useI18n } from '@/components/providers';
 import { occupancyOf } from '@/components/level-stack';
@@ -69,11 +69,26 @@ function FloorCard({ f }: { f: Floor }) {
           <span className="font-sign font-semibold text-fg">{fmtNumber(occ, locale)}</span> {t.dashboard.allocatedOf} <span className="font-sign">{fmtNumber(cap, locale)}</span> {t.floors.inUse}
         </p>
 
-        <div className="mt-auto grid grid-cols-3 divide-x divide-border/70 border-t border-border/70 pt-3">
+        <div className="mt-auto grid grid-cols-4 divide-x divide-border/70 border-t border-border/70 pt-3">
           <Metric label={t.status.AVAILABLE} value={fmtNumber(s?.AVAILABLE ?? 0, locale)} tone={s?.AVAILABLE ? 'text-success' : 'text-muted'} />
-          <Metric label={t.status.RENTED} value={fmtNumber(s?.RENTED ?? 0, locale)} />
+          <Metric label={t.report.withUnit} value={fmtNumber(s?.RENTED_UNIT ?? 0, locale)} tone="text-[var(--st-rented)]" />
+          <Metric label={t.report.paid} value={fmtNumber(s?.RENTED_PAID ?? 0, locale)} tone="text-[var(--st-paid)]" />
           <Metric label={t.floors.followUp} value={fmtNumber(followUp, locale)} tone={followUp ? 'text-warning' : 'text-muted'} />
         </div>
+        {(!!s?.RENTED_FREE || !!s?.reserved) && (
+          <p className="mt-2 flex flex-wrap justify-center gap-x-3 text-[11px] text-muted">
+            {!!s?.RENTED_FREE && (
+              <span>
+                <b className="font-sign text-fg">{fmtNumber(s.RENTED_FREE, locale)}</b> {t.status.RENTED_FREE}
+              </span>
+            )}
+            {!!s?.reserved && (
+              <span>
+                <b className="font-sign text-fg">{fmtNumber(s.reserved, locale)}</b> {t.report.reserved}
+              </span>
+            )}
+          </p>
+        )}
         {!!f.allocatedUnnumbered && (
           <p className="mt-3 rounded-[6px] bg-sunken/70 px-2.5 py-1.5 text-center text-[11px] text-muted">
             + <span className="font-sign font-semibold text-fg">{fmtNumber(f.allocatedUnnumbered, locale)}</span> {t.floors.unnumberedNote}
@@ -112,7 +127,7 @@ export default function FloorsPage() {
             <b className="font-sign text-fg">{fmtNumber(totals.occ, locale)}</b> {t.dashboard.allocatedOf} <b className="font-sign text-fg">{fmtNumber(totals.cap, locale)}</b> {t.dashboard.spacesAllocated}
           </p>
           <ul className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] md:ms-auto">
-            {(['AVAILABLE', 'RENTED', 'EXPIRING', 'EXPIRED', 'INACTIVE'] as const).map((s) => (
+            {SPOT_STATUSES.filter((s) => ['AVAILABLE', 'RENTED_UNIT', 'RENTED_PAID'].includes(s) || data?.some((f) => (f.stats?.[s] ?? 0) > 0)).map((s) => (
               <li key={s} className="flex items-center gap-1.5">
                 <StatusSwatch status={s} size={12} />
                 <span className="text-muted">{t.status[s]}</span>

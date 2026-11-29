@@ -3,12 +3,13 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Plus, Search, Users } from 'lucide-react';
+import { AlertTriangle, Plus, Search, Trash2, Users } from 'lucide-react';
 import { api } from '@/lib/api';
 import { fmtDate, fmtNumber, tenantName } from '@/lib/format';
 import type { Paged, TenantListItem } from '@/lib/types';
-import { Badge, Button, Card, EmptyState, ErrorState, Input, PageHeader, Select, Skeleton, Table, Td, Th } from '@/components/ui';
-import { useI18n } from '@/components/providers';
+import { Badge, Button, Card, Checkbox, EmptyState, ErrorState, Input, PageHeader, Select, Skeleton, Table, Td, Th } from '@/components/ui';
+import { useI18n, usePerm } from '@/components/providers';
+import { ArchiveDialog } from '@/components/record-dialogs';
 import { TenantFormModal } from '@/components/tenant-form';
 import { Pager } from '@/components/pager';
 
@@ -18,11 +19,25 @@ export default function TenantsPage() {
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
+  const { perm } = usePerm();
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [archiving, setArchiving] = useState(false);
+  const archived = status === 'ARCHIVED';
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['tenants', q, status, page],
-    queryFn: () => api<Paged<TenantListItem>>('/tenants', { query: { q, status, page, pageSize: 25 } }),
+    queryFn: () => api<Paged<TenantListItem>>('/tenants', { query: { q, status: archived ? undefined : status, archived: archived ? 'true' : undefined, page, pageSize: 25 } }),
     placeholderData: (prev) => prev,
   });
+  const canDelete = perm('tenants.delete') && !archived;
+  const pageIds = data?.items.map((x) => x.id) ?? [];
+  const allPicked = pageIds.length > 0 && pageIds.every((id) => picked.has(id));
+  const toggle = (id: string, on: boolean) =>
+    setPicked((p) => {
+      const n = new Set(p);
+      if (on) n.add(id);
+      else n.delete(id);
+      return n;
+    });
 
   return (
     <>
@@ -30,10 +45,20 @@ export default function TenantsPage() {
         title={t.tenants.title}
         subtitle={t.tenants.subtitle}
         actions={
-          <Button onClick={() => setCreating(true)}>
-            <Plus className="size-4" />
-            {t.tenants.new}
-          </Button>
+          <>
+            {canDelete && picked.size > 0 && (
+              <Button variant="danger" onClick={() => setArchiving(true)}>
+                <Trash2 className="size-4" />
+                {t.archive.deleteTenants} ({fmtNumber(picked.size, locale)})
+              </Button>
+            )}
+            {perm('tenants.create') && (
+              <Button onClick={() => setCreating(true)}>
+                <Plus className="size-4" />
+                {t.tenants.new}
+              </Button>
+            )}
+          </>
         }
       />
       <Card>
@@ -52,12 +77,14 @@ export default function TenantsPage() {
             onChange={(e) => {
               setStatus(e.target.value);
               setPage(1);
+              setPicked(new Set());
             }}
             className="w-40"
           >
             <option value="">{t.common.all}</option>
             <option value="ACTIVE">{t.tenants.active}</option>
             <option value="INACTIVE">{t.tenants.inactive}</option>
+            <option value="ARCHIVED">{t.archive.showArchived}</option>
           </Select>
         </div>
         {error ? (
@@ -93,6 +120,11 @@ export default function TenantsPage() {
             <Table className="hidden md:block">
               <thead>
                 <tr>
+                  {canDelete && (
+                    <Th className="w-10">
+                      <Checkbox label="" srLabel={t.archive.selectAll} checked={allPicked} onChange={(c) => setPicked(c ? new Set([...picked, ...pageIds]) : new Set([...picked].filter((id) => !pageIds.includes(id))))} />
+                    </Th>
+                  )}
                   <Th>{t.common.name}</Th>
                   <Th>{t.tenants.code}</Th>
                   <Th>{t.tenants.units}</Th>
@@ -104,7 +136,12 @@ export default function TenantsPage() {
               </thead>
               <tbody>
                 {data.items.map((x) => (
-                  <tr key={x.id} className="hover:bg-surface-2/50">
+                  <tr key={x.id} className={picked.has(x.id) ? 'bg-danger-soft/40' : 'hover:bg-surface-2/50'}>
+                    {canDelete && (
+                      <Td>
+                        <Checkbox label="" srLabel={tenantName(x, locale)} checked={picked.has(x.id)} onChange={(c) => toggle(x.id, c)} />
+                      </Td>
+                    )}
                     <Td>
                       <Link href={`/tenants/${x.id}`} className="font-medium hover:text-primary">
                         {tenantName(x, locale)}
@@ -172,6 +209,14 @@ export default function TenantsPage() {
         )}
       </Card>
       <TenantFormModal open={creating} onClose={() => setCreating(false)} />
+      <ArchiveDialog
+        open={archiving}
+        onClose={() => setArchiving(false)}
+        kind="tenants"
+        ids={[...picked]}
+        label={t.archive.selected.replace('{n}', fmtNumber(picked.size, locale))}
+        onDone={() => setPicked(new Set())}
+      />
     </>
   );
 }

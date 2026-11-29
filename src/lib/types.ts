@@ -1,7 +1,18 @@
 export type Role = 'ADMIN' | 'OWNER' | 'STAFF';
-export type SpotStatus = 'AVAILABLE' | 'RENTED' | 'EXPIRING' | 'EXPIRED' | 'INACTIVE';
-export type SpotType = 'STANDARD' | 'VIP' | 'SHADED' | 'OUTSIDE';
-export type SpotKind = 'INCLUDED' | 'PAID';
+/**
+ * Live spot status on the map.
+ *  RENTED_UNIT  مؤجّر مع الوحدة · RENTED_PAID مؤجّر مدفوع · RENTED_FREE إضافي غير مدفوع
+ *  INACTIVE خارج الخدمة · ACCESSIBLE ذوي الاحتياجات · CIVIL_DEFENSE آليات الدفاع المدني
+ */
+export const SPOT_STATUSES = ['AVAILABLE', 'RENTED_UNIT', 'RENTED_PAID', 'RENTED_FREE', 'EXPIRING', 'EXPIRED', 'INACTIVE', 'ACCESSIBLE', 'CIVIL_DEFENSE'] as const;
+export type SpotStatus = (typeof SPOT_STATUSES)[number];
+export const RENTED_STATUSES: SpotStatus[] = ['RENTED_UNIT', 'RENTED_PAID', 'RENTED_FREE'];
+export const RESERVED_STATUSES: SpotStatus[] = ['INACTIVE', 'ACCESSIBLE', 'CIVIL_DEFENSE'];
+export type SpotType = 'STANDARD' | 'VIP' | 'OUTSIDE';
+export const SPOT_KINDS = ['INCLUDED', 'PAID', 'FREE'] as const;
+export type SpotKind = (typeof SPOT_KINDS)[number];
+export type SpotDesignation = 'NONE' | 'OUT_OF_SERVICE' | 'ACCESSIBLE' | 'CIVIL_DEFENSE';
+export type Department = 'LEASING' | 'FINANCE' | 'MANAGEMENT' | 'SECURITY';
 export type ContractStatus = 'DRAFT' | 'ACTIVE' | 'RENEWED' | 'EXPIRED' | 'TERMINATED';
 export type Channel = 'IN_APP' | 'EMAIL' | 'WHATSAPP' | 'SMS';
 
@@ -13,6 +24,7 @@ export interface User {
   locale: string;
   phone: string | null;
   receiveReminders: boolean;
+  department?: Department | null;
   isActive?: boolean;
   lastLoginAt?: string | null;
 }
@@ -29,16 +41,15 @@ export interface Geometry {
   cy: number;
 }
 
-export interface FloorStats {
+export type FloorStats = Record<SpotStatus, number> & {
   total: number;
-  AVAILABLE: number;
+  /** all rented (with unit + paid + free) */
   RENTED: number;
-  EXPIRING: number;
-  EXPIRED: number;
-  INACTIVE: number;
+  /** out of service + accessible + civil defense */
+  reserved: number;
   occupied: number;
   occupancyRate: number;
-}
+};
 
 export interface Floor {
   id: string;
@@ -72,6 +83,9 @@ export interface MapSpot extends SpotState {
   geometry: Geometry | null;
   geometrySource: string | null;
   isActive: boolean;
+  designation: SpotDesignation;
+  statusReason: string | null;
+  statusChangedAt: string | null;
   notes: string | null;
 }
 
@@ -113,14 +127,14 @@ export interface TenantListItem extends TenantRef {
 export interface ContractSpotLine {
   id: string;
   kind: SpotKind;
-  annualPrice: string;
+  annualPrice: string | null;
   spot: { id: string; label: string; type: SpotType; floor: { code: string; nameAr: string; nameEn: string } };
 }
 export interface AllocationLine {
   id: string;
   quantity: number;
   kind: SpotKind;
-  annualPrice: string;
+  annualPrice: string | null;
   floor: { code: string; nameAr: string; nameEn: string };
 }
 
@@ -145,7 +159,8 @@ export interface Contract {
   startDate: string;
   endDate: string;
   status: ContractStatus;
-  annualAmount: string;
+  /** null when the user may not see financial data */
+  annualAmount: string | null;
   currency: string;
   needsReview: boolean;
   notes: string | null;
@@ -160,6 +175,20 @@ export interface Contract {
   renewedBy?: { id: string; number: string } | null;
   spotCount?: number;
   deliveries?: Delivery[];
+  attachments?: Attachment[];
+  hasEjar?: boolean;
+  archivedAt?: string | null;
+  archiveReason?: string | null;
+}
+
+export interface Attachment {
+  id: string;
+  kind: 'EJAR' | 'OTHER';
+  fileName: string;
+  size: number;
+  mimeType: string;
+  createdAt: string;
+  uploadedBy: { id: string; name: string } | null;
 }
 
 export interface Paged<T> {
@@ -189,8 +218,9 @@ export interface ImportIssue {
 }
 
 export const PERMISSION_KEYS = [
-  'contracts.create', 'contracts.update', 'contracts.renew', 'contracts.terminate',
+  'contracts.create', 'contracts.update', 'contracts.renew', 'contracts.terminate', 'contracts.delete',
   'tenants.create', 'tenants.update', 'tenants.delete', 'spots.edit', 'imports.commit', 'settings.update',
+  'finance.view', 'attachments.view', 'attachments.download',
 ] as const;
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
 
@@ -202,6 +232,8 @@ export interface EffectivePermission {
   approver: { id: string; name: string; email: string } | null;
   source: 'role' | 'custom';
   locked: boolean;
+  /** read permissions (finance / attachments) never need approval */
+  read?: boolean;
 }
 
 export type ApprovalStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | 'FAILED';

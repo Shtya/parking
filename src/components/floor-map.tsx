@@ -123,6 +123,7 @@ export function FloorMapCanvas(p: FloorMapProps) {
                 const selected = p.selectedId === s.id;
                 const multi = p.multiSelected.has(s.id);
                 const available = s.status === 'AVAILABLE';
+                const solidRented = s.status === 'RENTED_UNIT' || s.status === 'RENTED_PAID';
                 const label = `${s.label} — ${t.status[s.status]}${s.tenant ? ` — ${s.tenant.nameEn ?? s.tenant.nameAr}` : ''}`;
                 const activate = () => p.onSpotClick(s);
                 return (
@@ -131,7 +132,7 @@ export function FloorMapCanvas(p: FloorMapProps) {
                       className={cn('spot', selected && 'spot-selected')}
                       points={geo.points.map((pt) => pt.join(',')).join(' ')}
                       fill={multi ? 'var(--highlight)' : statusFill(s.status)}
-                      fillOpacity={multi ? 0.85 : available ? 0.16 : s.status === 'RENTED' ? 0.6 : 1}
+                      fillOpacity={multi ? 0.85 : available ? 0.16 : solidRented ? 0.62 : 1}
                       stroke={selected ? 'var(--highlight)' : multi ? 'var(--highlight-ink)' : STATUS_COLOR[s.status]}
                       strokeWidth={selected || multi ? 3 : available ? 1.6 : 0.8}
                       vectorEffect="non-scaling-stroke"
@@ -161,11 +162,11 @@ export function FloorMapCanvas(p: FloorMapProps) {
                       fontSize={fontSize}
                       textAnchor="middle"
                       dominantBaseline="central"
-                      fill={s.status === 'RENTED' && !dim ? '#f7f8f6' : 'var(--text)'}
-                      stroke={s.status === 'RENTED' && !dim ? 'transparent' : 'var(--plan-bg)'}
+                      fill={solidRented && !dim ? '#f7f8f6' : 'var(--text)'}
+                      stroke={solidRented && !dim ? 'transparent' : 'var(--plan-bg)'}
                       strokeWidth={fontSize * 0.16}
                     >
-                      {s.label}
+                      {s.status === 'ACCESSIBLE' ? `♿${s.label}` : s.label}
                     </text>
                   </g>
                 );

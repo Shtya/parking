@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import request from './http';
-import { app, resetDb, seedBasics, login, isoIn } from './helpers';
+import { app, resetDb, seedBasics, login, isoIn, uploadEjar, tenantBody } from './helpers';
 
 let ctx: Awaited<ReturnType<typeof seedBasics>>;
 let auth: Record<string, string>;
@@ -26,12 +26,23 @@ describe('contracts', () => {
   });
 
   let contractId = '';
+  it('requires the Ejar contract copy (PDF) for included / paid spots', async () => {
+    const body = { tenantId: ctx.tenant.id, startDate: isoIn(-300), spots: [{ spotId: ctx.spots[0].id }, { spotId: ctx.spots[1].id, kind: 'INCLUDED' }] };
+    const res = await request(app).post('/api/contracts').set(staff).send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('EJAR_REQUIRED');
+    // only PDFs are accepted
+    const bad = await request(app).post('/api/attachments').set(staff).attach('file', Buffer.from('not a pdf'), 'x.pdf');
+    expect(bad.body.error.code).toBe('NOT_PDF');
+  });
+
   it('creates an annual contract with default end date and pricing', async () => {
     const res = await request(app).post('/api/contracts').set(staff).send({
       tenantId: ctx.tenant.id,
       startDate: isoIn(-300),
       spots: [{ spotId: ctx.spots[0].id }, { spotId: ctx.spots[1].id, kind: 'INCLUDED' }],
       allocations: [{ floorCode: 'YARD', quantity: 2 }],
+      ejarAttachmentId: await uploadEjar(staff),
     });
     expect(res.status).toBe(201);
     contractId = res.body.id;
@@ -42,10 +53,12 @@ describe('contracts', () => {
     const start = new Date(res.body.startDate);
     const end = new Date(res.body.endDate);
     expect(Math.round((end.getTime() - start.getTime()) / 86_400_000)).toBeGreaterThanOrEqual(364);
+    expect(res.body.attachments).toHaveLength(1);
+    expect(res.body.attachments[0].kind).toBe('EJAR');
   });
 
   it('refuses to rent the same spot twice in overlapping periods', async () => {
-    const other = await request(app).post('/api/tenants').set(auth).send({ nameAr: 'مستأجر آخر' });
+    const other = await request(app).post('/api/tenants').set(auth).send(tenantBody('مستأجر آخر', 'OTHER'));
     const res = await request(app)
       .post('/api/contracts')
       .set(auth)
@@ -58,13 +71,14 @@ describe('contracts', () => {
     const res = await request(app).get('/api/floors/B1').set(auth);
     expect(res.status).toBe(200);
     const s1 = res.body.spots.find((s: { label: string }) => s.label === '1');
-    expect(['RENTED', 'EXPIRING']).toContain(s1.status);
+    expect(['RENTED_PAID', 'EXPIRING']).toContain(s1.status);
+    expect(res.body.spots.find((s: { label: string }) => s.label === '2').status).toBe('RENTED_UNIT');
     expect(s1.tenant.code).toBe('TEST');
     expect(res.body.spots.find((s: { label: string }) => s.label === '3').status).toBe('AVAILABLE');
   });
 
   it('renews a contract for the next year and keeps history', async () => {
-    const res = await request(app).post(`/api/contracts/${contractId}/renew`).set(auth).send({ priceIncreasePercent: 10 });
+    const res = await request(app).post(`/api/contracts/${contractId}/renew`).set(auth).send({ priceIncreasePercent: 10, ejarAttachmentId: await uploadEjar(auth) });
     expect(res.status).toBe(201);
     expect(res.body.renewedFrom.id).toBe(contractId);
     expect(Number(res.body.annualAmount)).toBe(13200);

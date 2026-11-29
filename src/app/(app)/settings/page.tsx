@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { BookOpen, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { api, isApprovalPending } from '@/lib/api';
 import { fmtDateTime } from '@/lib/format';
-import type { Channel, Role, Settings, SpotType, User } from '@/lib/types';
+import type { Channel, Department, Role, Settings, SpotType, User } from '@/lib/types';
 import { Badge, Button, Card, CardHeader, Checkbox, Field, Input, Modal, PageHeader, Select, Table, Td, Th } from '@/components/ui';
 import { useCan, usePerm, useI18n, useMe } from '@/components/providers';
 import { PermissionsModal } from '@/components/permissions-editor';
@@ -20,8 +20,11 @@ interface Rule {
   isActive: boolean;
 }
 const CHANNELS: Channel[] = ['IN_APP', 'EMAIL', 'WHATSAPP', 'SMS'];
-const TYPES: SpotType[] = ['STANDARD', 'VIP', 'SHADED', 'OUTSIDE'];
+const TYPES: SpotType[] = ['STANDARD', 'VIP', 'OUTSIDE'];
 const ROLES: Role[] = ['ADMIN', 'OWNER', 'STAFF'];
+const DEPARTMENTS: Department[] = ['LEASING', 'FINANCE', 'MANAGEMENT', 'SECURITY'];
+/** role a department template creates (matches the server templates) */
+const DEPT_ROLE: Record<Department, Role> = { LEASING: 'STAFF', FINANCE: 'STAFF', MANAGEMENT: 'OWNER', SECURITY: 'STAFF' };
 
 function GeneralSettings() {
   const { t } = useI18n();
@@ -204,13 +207,13 @@ function Users() {
   const { data } = useQuery({ queryKey: ['users'], queryFn: () => api<User[]>('/users') });
   const [open, setOpen] = useState(false);
   const [permsFor, setPermsFor] = useState<User | null>(null);
-  const [v, setV] = useState({ name: '', email: '', role: 'STAFF' as Role, password: '' });
+  const [v, setV] = useState({ name: '', email: '', role: 'STAFF' as Role, password: '', department: '' as Department | '' });
   const create = async () => {
     try {
-      await api('/users', { method: 'POST', body: { ...v, locale } });
+      await api('/users', { method: 'POST', body: { ...v, department: v.department || null, locale } });
       toast.success(t.common.saved);
       setOpen(false);
-      setV({ name: '', email: '', role: 'STAFF', password: '' });
+      setV({ name: '', email: '', role: 'STAFF', password: '', department: '' });
       qc.invalidateQueries({ queryKey: ['users'] });
     } catch (e) {
       if (!isApprovalPending(e)) toast.error((e as Error).message);
@@ -268,6 +271,7 @@ function Users() {
                     </option>
                   ))}
                 </Select>
+                {u.department && <p className="mt-1 text-[11px] text-muted">{t.dept[u.department]}</p>}
               </Td>
               <Td>
                 <Checkbox label="" srLabel={t.settings.active} disabled={u.id === me?.id} checked={Boolean(u.isActive)} onChange={(c) => patch(u, { isActive: c })} />
@@ -318,8 +322,24 @@ function Users() {
           <Field label={t.common.email}>
             <Input dir="ltr" type="email" value={v.email} onChange={(e) => setV({ ...v, email: e.target.value })} />
           </Field>
+          <Field label={t.dept.label} hint={t.dept.hint} className="sm:col-span-2">
+            <Select
+              value={v.department}
+              onChange={(e) => {
+                const d = e.target.value as Department | '';
+                setV({ ...v, department: d, role: d ? DEPT_ROLE[d] : v.role });
+              }}
+            >
+              <option value="">{t.dept.none}</option>
+              {DEPARTMENTS.map((d) => (
+                <option key={d} value={d}>
+                  {t.dept[d]}
+                </option>
+              ))}
+            </Select>
+          </Field>
           <Field label={t.settings.role}>
-            <Select value={v.role} onChange={(e) => setV({ ...v, role: e.target.value as Role })}>
+            <Select value={v.role} disabled={Boolean(v.department)} onChange={(e) => setV({ ...v, role: e.target.value as Role })}>
               {ROLES.map((r) => (
                 <option key={r} value={r}>
                   {t.role[r]}

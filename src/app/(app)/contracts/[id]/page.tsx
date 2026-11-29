@@ -5,12 +5,15 @@ import { Suspense, use, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowLeft, CalendarClock, CheckCircle2, Map as MapIcon, XCircle } from 'lucide-react';
+import { ArchiveRestore, ArrowLeft, CalendarClock, CheckCircle2, Download, Eye, FileText, FileWarning, Lock, Map as MapIcon, Paperclip, Pencil, Trash2, XCircle } from 'lucide-react';
 import { api, isApprovalPending } from '@/lib/api';
 import { fmtDate, fmtDateTime, fmtMoney, fmtNumber, isoToday, tenantName } from '@/lib/format';
-import type { Contract } from '@/lib/types';
+import type { Contract, Floor } from '@/lib/types';
 import { Badge, Button, Card, CardHeader, ContractStatusBadge, ErrorState, Field, Input, LevelSign, Modal, PageHeader, Skeleton, Table, Td, Textarea, Th, cn, DateInput } from '@/components/ui';
 import { usePerm, useI18n } from '@/components/providers';
+import { ArchiveDialog, PdfReportDialog } from '@/components/record-dialogs';
+import { ContractEditModal } from '@/components/contract-edit';
+import { EjarUpload, needsEjar, type UploadedFile } from '@/components/ejar-upload';
 
 function ContractDetail({ id }: { id: string }) {
   const { t, locale } = useI18n();
@@ -19,8 +22,14 @@ function ContractDetail({ id }: { id: string }) {
   const router = useRouter();
   const sp = useSearchParams();
   const { data: c, isLoading, error, refetch } = useQuery({ queryKey: ['contract', id], queryFn: () => api<Contract>(`/contracts/${id}`) });
+  const floors = useQuery({ queryKey: ['floors'], queryFn: () => api<Floor[]>('/floors') });
   const [renewOpen, setRenewOpen] = useState(false);
   const [termOpen, setTermOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [pdfOpen, setPdfOpen] = useState(false);
+  const [renewEjar, setRenewEjar] = useState<UploadedFile | null>(null);
+  const [attachEjar, setAttachEjar] = useState<UploadedFile | null>(null);
   const [busy, setBusy] = useState(false);
   const [renew, setRenew] = useState({ startDate: '', increase: 0, notes: '' });
   const [term, setTerm] = useState({ date: isoToday(), reason: '' });
@@ -36,12 +45,14 @@ function ContractDetail({ id }: { id: string }) {
     ['contract', 'contracts', 'dashboard', 'floor', 'floors'].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
   };
 
+  const renewNeedsEjar = needsEjar([...(c.spots ?? []).map((s) => s.kind), ...(c.allocations ?? []).map((a) => a.kind)]);
   const doRenew = async () => {
+    if (renewNeedsEjar && !renewEjar) return toast.error(t.ejar.required);
     setBusy(true);
     try {
       const n = await api<Contract>(`/contracts/${id}/renew`, {
         method: 'POST',
-        body: { startDate: renew.startDate || undefined, priceIncreasePercent: renew.increase || undefined, notes: renew.notes || undefined },
+        body: { startDate: renew.startDate || undefined, priceIncreasePercent: renew.increase || undefined, notes: renew.notes || undefined, ejarAttachmentId: renewEjar?.id },
       });
       toast.success(`${t.contracts.renew}: ${n.number}`);
       invalidate();
@@ -68,6 +79,27 @@ function ContractDetail({ id }: { id: string }) {
       setBusy(false);
     }
   };
+  const linkEjar = async (f: UploadedFile | null) => {
+    setAttachEjar(f);
+    if (!f) return;
+    try {
+      await api(`/contracts/${id}`, { method: 'PATCH', body: { ejarAttachmentId: f.id } });
+      toast.success(t.ejar.uploaded);
+      setAttachEjar(null);
+      invalidate();
+    } catch (e) {
+      if (!isApprovalPending(e)) toast.error((e as Error).message);
+    }
+  };
+  const restore = async () => {
+    try {
+      await api(`/contracts/${id}/restore`, { method: 'POST', body: {} });
+      toast.success(t.archive.restored);
+      invalidate();
+    } catch (e) {
+      if (!isApprovalPending(e)) toast.error((e as Error).message);
+    }
+  };
   const markReviewed = async () => {
     await api(`/contracts/${id}`, { method: 'PATCH', body: { needsReview: false } });
     toast.success(t.common.saved);
@@ -78,7 +110,13 @@ function ContractDetail({ id }: { id: string }) {
   c.spots?.forEach((s) => byFloor.set(s.spot.floor.code, [...(byFloor.get(s.spot.floor.code) ?? []), s]));
   const total = (c.spots?.length ?? 0) + (c.allocations?.reduce((a, x) => a + x.quantity, 0) ?? 0);
   const canRenew = (c.status === 'ACTIVE' || c.status === 'EXPIRED') && !c.renewedBy;
-  const canTerminate = (c.status === 'ACTIVE' || c.status === 'DRAFT') && perm('contracts.terminate');
+  const archived = Boolean(c.archivedAt);
+  const running = c.status === 'ACTIVE' || c.status === 'DRAFT';
+  const canTerminate = !archived && running && perm('contracts.terminate');
+  const canEdit = !archived && running && perm('contracts.update');
+  const ejarFile = c.attachments?.find((a) => a.kind === 'EJAR');
+  const canView = perm('attachments.view');
+  const canDownload = perm('attachments.download');
 
   return (
     <>
@@ -94,6 +132,7 @@ function ContractDetail({ id }: { id: string }) {
             {c.number}
             <ContractStatusBadge status={c.status} daysLeft={c.daysLeft} />
             {c.needsReview && <Badge tone="amber">{t.contracts.needsReview}</Badge>}
+            {archived && <Badge tone="red">{t.report.archived}</Badge>}
           </span>
         }
         subtitle={
@@ -102,7 +141,31 @@ function ContractDetail({ id }: { id: string }) {
           </Link>
         }
         actions={
+          archived ? (
+            perm('contracts.delete') && (
+              <Button variant="outline" onClick={restore}>
+                <ArchiveRestore className="size-4" />
+                {t.archive.restore}
+              </Button>
+            )
+          ) : (
           <>
+            {perm('contracts.delete') && (
+              <Button variant="ghost" className="text-danger" onClick={() => setArchiveOpen(true)}>
+                <Trash2 className="size-4" />
+                {t.archive.deleteContract}
+              </Button>
+            )}
+            <Button variant="outline" onClick={() => setPdfOpen(true)}>
+              <FileText className="size-4" />
+              {t.report.pdf}
+            </Button>
+            {canEdit && (
+              <Button variant="outline" onClick={() => setEditOpen(true)}>
+                <Pencil className="size-4" />
+                {t.common.edit}
+              </Button>
+            )}
             {c.needsReview && (
               <Button variant="outline" onClick={markReviewed}>
                 <CheckCircle2 className="size-4" />
@@ -116,6 +179,7 @@ function ContractDetail({ id }: { id: string }) {
               </Button>
             )}
           </>
+          )
         }
       />
 
@@ -162,7 +226,7 @@ function ContractDetail({ id }: { id: string }) {
               )}
             </p>
           )}
-          {canRenew && (
+          {canRenew && !archived && perm('contracts.renew') && (
             <Button variant={c.daysLeft <= 60 ? 'highlight' : 'primary'} className="mt-4" onClick={() => setRenewOpen(true)}>
               <CalendarClock className="size-4" />
               {t.contracts.renew}
@@ -208,10 +272,12 @@ function ContractDetail({ id }: { id: string }) {
                 {lines.map((l) => (
                   <span
                     key={l.id}
-                    title={`${t.kind[l.kind]}, ${fmtMoney(l.annualPrice, locale)}`}
+                    title={`${t.kind[l.kind]}${l.kind === 'PAID' ? `, ${fmtMoney(l.annualPrice, locale)}` : ''}`}
                     className={cn(
                       'font-sign grid h-9 min-w-9 place-items-center rounded-t-[7px] rounded-b-[3px] px-1.5 text-[14px] font-bold',
-                      l.kind === 'INCLUDED' ? 'bg-surface text-accent ring-1 ring-accent ring-inset [background-image:repeating-linear-gradient(45deg,transparent_0_5px,color-mix(in_oklab,var(--accent)_10%,transparent)_5px_7px)]' : 'bg-accent text-primary-fg',
+                      l.kind === 'INCLUDED' && 'bg-[var(--st-rented)] text-white',
+                      l.kind === 'PAID' && 'bg-[var(--st-paid)] text-white',
+                      l.kind === 'FREE' && 'bg-surface text-[var(--st-free)] ring-1 ring-[var(--st-free)] ring-inset [background-image:repeating-linear-gradient(90deg,transparent_0_4px,color-mix(in_oklab,var(--st-free)_22%,transparent)_4px_6px)]',
                     )}
                   >
                     {l.spot.label}
@@ -227,7 +293,8 @@ function ContractDetail({ id }: { id: string }) {
               <p className="text-end text-sm">
                 <span className="font-sign text-[1.5rem] font-bold">×{a.quantity}</span>
                 <span className="block text-[12px] text-muted">
-                  {t.kind[a.kind]}, {fmtMoney(a.annualPrice, locale)}
+                  {t.kind[a.kind]}
+                  {a.kind === 'PAID' && <>, {fmtMoney(a.annualPrice, locale)}</>}
                 </span>
               </p>
             </div>
@@ -235,15 +302,92 @@ function ContractDetail({ id }: { id: string }) {
         </div>
         <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-muted">
           <span className="flex items-center gap-1.5">
-            <span className="size-3 rounded-[2px] bg-accent" />
+            <span className="size-3 rounded-[2px] bg-[var(--st-paid)]" />
             {t.kind.PAID}
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="size-3 rounded-[2px] ring-1 ring-accent ring-inset" />
+            <span className="size-3 rounded-[2px] ring-1 ring-[var(--st-free)] ring-inset [background-image:repeating-linear-gradient(90deg,transparent_0_2px,color-mix(in_oklab,var(--st-free)_40%,transparent)_2px_3px)]" />
+            {t.kind.FREE}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="size-3 rounded-[2px] bg-[var(--st-rented)]" />
             {t.kind.INCLUDED}
           </span>
         </p>
       </section>
+
+      {/* attachments — Ejar contract copy */}
+      <Card className="mt-6">
+        <CardHeader
+          title={
+            <span className="flex items-center gap-2">
+              <Paperclip className="size-4 text-muted" aria-hidden />
+              {t.ejar.attachments}
+            </span>
+          }
+        />
+        <div className="px-5 pb-5">
+          {!c.attachments?.length ? (
+            <div className="flex flex-wrap items-start gap-3">
+              <p className="flex items-center gap-2 text-[13px] font-semibold text-warning">
+                <FileWarning className="size-4" aria-hidden />
+                {t.ejar.missing}
+              </p>
+              {canEdit && <EjarUpload className="w-full" value={attachEjar} onChange={linkEjar} />}
+            </div>
+          ) : (
+            <ul className="divide-y divide-border/70">
+              {c.attachments.map((a) => (
+                <li key={a.id} className="flex flex-wrap items-center gap-3 py-2.5">
+                  <FileText className={cn('size-5 shrink-0', a.kind === 'EJAR' ? 'text-accent' : 'text-muted')} aria-hidden />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] font-bold" dir="ltr" title={a.fileName}>
+                      {a.fileName}
+                    </p>
+                    <p className="text-[12px] text-muted">
+                      {a.kind === 'EJAR' ? t.ejar.title : t.ejar.older} · {fmtNumber(a.size / 1024, locale)} KB · {fmtDateTime(a.createdAt, locale)}
+                      {a.uploadedBy ? ` · ${a.uploadedBy.name}` : ''}
+                    </p>
+                  </div>
+                  {canView || canDownload ? (
+                    <div className="flex gap-1.5">
+                      {canView && (
+                        <a href={`/api/attachments/${a.id}`} target="_blank" rel="noopener">
+                          <Button size="sm" variant="outline">
+                            <Eye className="size-3.5" aria-hidden />
+                            {t.ejar.open}
+                          </Button>
+                        </a>
+                      )}
+                      {canDownload && (
+                        <a href={`/api/attachments/${a.id}?download=1`}>
+                          <Button size="sm" variant="ghost">
+                            <Download className="size-3.5" aria-hidden />
+                            {t.ejar.download}
+                          </Button>
+                        </a>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="flex items-center gap-1.5 text-[12px] text-muted">
+                      <Lock className="size-3.5" aria-hidden />
+                      {t.ejar.locked}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {!!c.attachments?.length && !ejarFile && canEdit && <EjarUpload className="mt-3" value={attachEjar} onChange={linkEjar} />}
+        </div>
+      </Card>
+
+      {archived && (
+        <p className="mt-6 rounded-panel bg-danger-soft px-4 py-3 text-[13px] text-danger">
+          {t.archive.archivedOn}: {fmtDate(c.archivedAt!, locale)}
+          {c.archiveReason ? ` — ${c.archiveReason}` : ''}
+        </p>
+      )}
 
       {c.notes && (
         <Card className="mt-6 p-5">
@@ -315,8 +459,13 @@ function ContractDetail({ id }: { id: string }) {
           <Field label={t.common.notes} className="sm:col-span-2">
             <Textarea value={renew.notes} onChange={(e) => setRenew({ ...renew, notes: e.target.value })} />
           </Field>
+          {renewNeedsEjar && <EjarUpload className="sm:col-span-2" required value={renewEjar} onChange={setRenewEjar} />}
         </div>
       </Modal>
+
+      {canEdit && floors.data && <ContractEditModal open={editOpen} onClose={() => setEditOpen(false)} contract={c} floors={floors.data} />}
+      <ArchiveDialog open={archiveOpen} onClose={() => setArchiveOpen(false)} kind="contracts" ids={[c.id]} label={`${c.number} — ${tenantName(c.tenant, locale)}`} onDone={() => router.push('/contracts')} />
+      <PdfReportDialog open={pdfOpen} onClose={() => setPdfOpen(false)} path={`/print/contract/${c.id}`} title={t.report.pdfTitle} />
 
       <Modal
         open={termOpen}

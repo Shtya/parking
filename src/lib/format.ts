@@ -7,7 +7,9 @@ export const fmtNumber = (n: number | string | null | undefined, l: Locale, digi
     ? '—'
     : new Intl.NumberFormat(intlLocale(l), { maximumFractionDigits: digits, minimumFractionDigits: 0 }).format(Number(n));
 
-export const fmtMoney = (n: number | string | null | undefined, l: Locale) => (n === null || n === undefined ? '—' : `${fmtNumber(n, l)} ${l === 'ar' ? 'ر.س' : 'SAR'}`);
+/** Money. null = hidden by the server (no financial access) → stars; undefined = not available. */
+export const MONEY_HIDDEN = '••••';
+export const fmtMoney = (n: number | string | null | undefined, l: Locale) => (n === null ? MONEY_HIDDEN : n === undefined ? '—' : `${fmtNumber(n, l)} ${l === 'ar' ? 'ر.س' : 'SAR'}`);
 
 export const fmtDate = (d: string | Date | null | undefined, l: Locale) =>
   d ? new Intl.DateTimeFormat(intlLocale(l), { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(d)) : '—';

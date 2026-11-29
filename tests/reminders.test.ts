@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import request from './http';
 import { prisma } from '../src/server/lib/prisma';
-import { app, resetDb, seedBasics, login, isoIn } from './helpers';
+import { app, resetDb, seedBasics, login, isoIn, uploadEjar } from './helpers';
 
 describe('reminders', () => {
   let auth: Record<string, string>;
@@ -15,13 +15,13 @@ describe('reminders', () => {
     const res = await request(app)
       .post('/api/contracts')
       .set(auth)
-      .send({ tenantId: ctx.tenant.id, startDate: isoIn(-360), endDate: isoIn(5), spots: [{ spotId: ctx.spots[0].id }, { spotId: ctx.spots[1].id }] });
+      .send({ tenantId: ctx.tenant.id, startDate: isoIn(-360), endDate: isoIn(5), spots: [{ spotId: ctx.spots[0].id }, { spotId: ctx.spots[1].id }], ejarAttachmentId: await uploadEjar(auth) });
     expect(res.status).toBe(201);
     // already overdue → the job should expire it
     const overdue = await request(app)
       .post('/api/contracts')
       .set(auth)
-      .send({ tenantId: ctx.tenant.id, startDate: isoIn(-400), endDate: isoIn(-2), spots: [{ spotId: ctx.spots[2].id }, { spotId: ctx.spots[3].id }] });
+      .send({ tenantId: ctx.tenant.id, startDate: isoIn(-400), endDate: isoIn(-2), spots: [{ spotId: ctx.spots[2].id }, { spotId: ctx.spots[3].id }], ejarAttachmentId: await uploadEjar(auth) });
     expect(overdue.status).toBe(201);
   });
 

@@ -8,7 +8,7 @@ import { nextContractNumber } from '../contracts.service';
 import { parseStatement, type ParseResult, type ImportIssue } from './parser';
 
 export const typeForFloor = (code: string): SpotType =>
-  code === '1F' ? SpotType.VIP : code === 'YARD' ? SpotType.OUTSIDE : code === 'SHADED' ? SpotType.SHADED : SpotType.STANDARD;
+  code === '1F' ? SpotType.VIP : code === 'YARD' ? SpotType.OUTSIDE : SpotType.STANDARD;
 
 /** Parse + store a preview batch (nothing written to business tables). */
 export async function createPreview(buffer: Buffer, fileName: string, userId?: string) {
@@ -34,9 +34,7 @@ export async function createPreview(buffer: Buffer, fileName: string, userId?: s
       severity: 'info',
       code: 'SPOT_NOT_IN_DRAWING',
       message:
-        code === 'SHADED'
-          ? `${labels.length} shaded yard spot(s) have no drawing — they will be created and shown in the grid view (place them later with the map editor).`
-          : `${code}: ${labels.length} spot number(s) not found in the drawing (${[...new Set(labels)].slice(0, 15).join(', ')}${labels.length > 15 ? '…' : ''}) — they will be created as "unplaced".`,
+        `${code}: ${labels.length} spot number(s) not found in the drawing (${[...new Set(labels)].slice(0, 15).join(', ')}${labels.length > 15 ? '…' : ''}) — they will be created as "unplaced".`,
     });
   }
   const issues = [...parsed.issues, ...extra];

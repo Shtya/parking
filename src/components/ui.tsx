@@ -130,11 +130,17 @@ export function Badge({ children, tone = 'neutral', className }: { children: Rea
 
 export const STATUS_COLOR: Record<SpotStatus, string> = {
   AVAILABLE: 'var(--st-available)',
-  RENTED: 'var(--st-rented)',
+  RENTED_UNIT: 'var(--st-rented)',
+  RENTED_PAID: 'var(--st-paid)',
+  RENTED_FREE: 'var(--st-free)',
   EXPIRING: 'var(--st-expiring)',
   EXPIRED: 'var(--st-expired)',
   INACTIVE: 'var(--st-inactive)',
+  ACCESSIBLE: 'var(--st-accessible)',
+  CIVIL_DEFENSE: 'var(--st-civil)',
 };
+/** Solid fills (everything else uses a pattern so status is never colour-only). */
+const SOLID: SpotStatus[] = ['AVAILABLE', 'RENTED_UNIT', 'RENTED_PAID'];
 
 /** SVG pattern defs for spot statuses — shared by the map and the swatches (status is never colour-only). */
 export function StatusPatternDefs({ prefix = 'st' }: { prefix?: string }) {
@@ -152,13 +158,28 @@ export function StatusPatternDefs({ prefix = 'st' }: { prefix?: string }) {
         <rect width="6" height="6" fill="var(--st-inactive)" fillOpacity="0.15" />
         <circle cx="3" cy="3" r="1.3" fill="var(--st-inactive)" />
       </pattern>
+      {/* free extra: violet with vertical stripes */}
+      <pattern id={`${prefix}-RENTED_FREE`} width="6" height="6" patternUnits="userSpaceOnUse">
+        <rect width="6" height="6" fill="var(--st-free)" fillOpacity="0.55" />
+        <rect width="2.4" height="6" fill="var(--st-free)" />
+      </pattern>
+      {/* accessible: sky blue with large dots */}
+      <pattern id={`${prefix}-ACCESSIBLE`} width="8" height="8" patternUnits="userSpaceOnUse">
+        <rect width="8" height="8" fill="var(--st-accessible)" fillOpacity="0.3" />
+        <circle cx="4" cy="4" r="2.2" fill="var(--st-accessible)" />
+      </pattern>
+      {/* civil defense: orange double stripes */}
+      <pattern id={`${prefix}-CIVIL_DEFENSE`} width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+        <rect width="10" height="10" fill="var(--st-civil)" fillOpacity="0.25" />
+        <rect width="2.5" height="10" fill="var(--st-civil)" />
+        <rect x="5" width="2.5" height="10" fill="var(--st-civil)" />
+      </pattern>
     </defs>
   );
 }
 
 export function statusFill(s: SpotStatus, prefix = 'st') {
-  if (s === 'RENTED') return 'var(--st-rented)';
-  if (s === 'AVAILABLE') return 'var(--st-available)';
+  if (SOLID.includes(s)) return STATUS_COLOR[s];
   return `url(#${prefix}-${s})`;
 }
 
@@ -184,7 +205,7 @@ export function StatusSwatch({ status, size = 14 }: { status: SpotStatus; size?:
 
 export function StatusBadge({ status }: { status: SpotStatus }) {
   const { t } = useI18n();
-  const tone = { AVAILABLE: 'green', RENTED: 'blue', EXPIRING: 'amber', EXPIRED: 'red', INACTIVE: 'gray' } as const;
+  const tone = { AVAILABLE: 'green', RENTED_UNIT: 'blue', RENTED_PAID: 'blue', RENTED_FREE: 'blue', EXPIRING: 'amber', EXPIRED: 'red', INACTIVE: 'gray', ACCESSIBLE: 'gray', CIVIL_DEFENSE: 'gray' } as const;
   return (
     <Badge tone={tone[status]}>
       <StatusSwatch status={status} size={12} />

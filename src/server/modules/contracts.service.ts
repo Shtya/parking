@@ -1,4 +1,4 @@
-import { ContractStatus, Prisma, Role, SpotKind } from '@prisma/client';
+import { AttachmentKind, ContractStatus, Prisma, Role, SpotKind } from '@prisma/client';
 import { z } from '../lib/zod';
 import { prisma } from '../lib/prisma';
 import { badRequest, conflict, notFound, forbidden } from '../lib/errors';
@@ -34,6 +34,8 @@ export const ContractInput = z
     status: z.enum([ContractStatus.DRAFT, ContractStatus.ACTIVE]).default(ContractStatus.ACTIVE),
     /** ADMIN / OWNER only: allow fewer spots than the tenant minimum */
     allowBelowMinimum: z.boolean().default(false),
+    /** id returned by POST /api/attachments — the signed Ejar contract (PDF). Required for active contracts with included or paid spots. */
+    ejarAttachmentId: z.string().optional(),
   })
   .openapi('ContractInput');
 export type ContractInputT = z.infer<typeof ContractInput>;
@@ -48,10 +50,33 @@ export const RenewInput = z
     priceIncreasePercent: z.number().min(-100).max(500).optional(),
     notes: z.string().nullable().optional(),
     allowBelowMinimum: z.boolean().default(false),
+    /** the renewed contract's Ejar copy (PDF) */
+    ejarAttachmentId: z.string().optional(),
   })
   .openapi('RenewInput');
 
 export const TerminateInput = z.object({ date: DATE.optional(), reason: z.string().min(2) }).openapi('TerminateInput');
+
+export const ArchiveInput = z.object({ ids: z.array(z.string()).min(1).max(500), reason: z.string().trim().min(2).max(500) }).openapi('ArchiveInput');
+
+/** Lines that need the Ejar copy: anything included with the office or paid (free extras do not). */
+const needsEjar = (kinds: SpotKind[]) => kinds.some((k) => k === SpotKind.INCLUDED || k === SpotKind.PAID);
+
+/** Links an uploaded (still unattached) Ejar PDF to the contract. Only the uploader can use their file. */
+async function linkEjar(tx: Tx, contractId: string, attachmentId: string, user: AuthUser) {
+  const a = await tx.contractAttachment.findUnique({ where: { id: attachmentId }, select: { id: true, contractId: true, uploadedById: true } });
+  if (!a) throw badRequest('The Ejar contract file was not found — upload it again', undefined, 'EJAR_NOT_FOUND');
+  if (a.contractId && a.contractId !== contractId) throw badRequest('This file is already attached to another contract', undefined, 'EJAR_IN_USE');
+  if (!a.contractId && a.uploadedById && a.uploadedById !== user.id) throw forbidden('You can only attach files you uploaded');
+  // one current Ejar copy per contract: older copies stay as OTHER (history)
+  await tx.contractAttachment.updateMany({ where: { contractId, kind: AttachmentKind.EJAR, id: { not: a.id } }, data: { kind: AttachmentKind.OTHER } });
+  await tx.contractAttachment.update({ where: { id: a.id }, data: { contractId, kind: AttachmentKind.EJAR } });
+}
+
+function requireEjar(status: ContractStatus, kinds: SpotKind[], attachmentId: string | undefined) {
+  if (status === ContractStatus.ACTIVE && needsEjar(kinds) && !attachmentId)
+    throw badRequest('Attach the approved Ejar contract copy (PDF) — required for spots included with the office or paid extras', undefined, 'EJAR_REQUIRED');
+}
 
 export async function nextContractNumber(tx: Tx, year: number) {
   const { contractNumberPrefix } = await getSettings();
@@ -92,14 +117,15 @@ async function buildLines(tx: Tx, spots: z.infer<typeof ContractSpotInput>[], al
   const factor = 1 + increase / 100;
   const spotLines = spots.map((s) => {
     const spot = dbSpots.find((d) => d.id === s.spotId)!;
-    const base = s.annualPrice ?? (s.kind === SpotKind.INCLUDED ? 0 : settings.pricing[spot.type]);
+    // included-with-office and free extras are never charged
+    const base = s.kind !== SpotKind.PAID ? 0 : (s.annualPrice ?? settings.pricing[spot.type as keyof typeof settings.pricing] ?? 0);
     return { spotId: s.spotId, kind: s.kind, annualPrice: new Prisma.Decimal(Math.round(base * factor * 100) / 100) };
   });
   const floors = await tx.floor.findMany({ where: { code: { in: allocations.map((a) => a.floorCode.toUpperCase()) } } });
   const allocLines = allocations.map((a) => {
     const floor = floors.find((f) => f.code === a.floorCode.toUpperCase());
     if (!floor) throw badRequest(`Unknown floor ${a.floorCode}`);
-    const base = a.annualPrice ?? (a.kind === SpotKind.INCLUDED ? 0 : settings.pricing.OUTSIDE);
+    const base = a.kind !== SpotKind.PAID ? 0 : (a.annualPrice ?? settings.pricing.OUTSIDE);
     return { floorId: floor.id, quantity: a.quantity, kind: a.kind, annualPrice: new Prisma.Decimal(Math.round(base * factor * 100) / 100) };
   });
   const total = spotLines.reduce((a, l) => a + Number(l.annualPrice), 0) + allocLines.reduce((a, l) => a + Number(l.annualPrice) * l.quantity, 0);
@@ -127,6 +153,7 @@ export async function createContract(input: ContractInputT, user: AuthUser) {
     const lines = await buildLines(tx, input.spots, input.allocations);
     await assertMinimum(tx, input.tenantId, lines.count, input.allowBelowMinimum, user);
     await assertSpotsFree(tx, lines.spotLines.map((l) => l.spotId), start, end);
+    requireEjar(input.status, [...lines.spotLines, ...lines.allocLines].map((l) => l.kind), input.ejarAttachmentId);
     const contract = await tx.contract.create({
       data: {
         number: await nextContractNumber(tx, start.getUTCFullYear()),
@@ -135,6 +162,7 @@ export async function createContract(input: ContractInputT, user: AuthUser) {
         spots: { create: lines.spotLines }, allocations: { create: lines.allocLines },
       },
     });
+    if (input.ejarAttachmentId) await linkEjar(tx, contract.id, input.ejarAttachmentId, user);
     await audit(user.id, 'CREATE', 'Contract', contract.id, { number: contract.number, spots: lines.spotLines.length });
     return contract;
   }, TX);
@@ -154,6 +182,7 @@ export async function renewContract(id: string, input: z.infer<typeof RenewInput
     const lines = await buildLines(tx, spots, allocations, input.priceIncreasePercent ?? 0);
     await assertMinimum(tx, old.tenantId, lines.count, input.allowBelowMinimum, user);
     await assertSpotsFree(tx, lines.spotLines.map((l) => l.spotId), start, end, [old.id]);
+    requireEjar(ContractStatus.ACTIVE, [...lines.spotLines, ...lines.allocLines].map((l) => l.kind), input.ejarAttachmentId);
     const created = await tx.contract.create({
       data: {
         number: await nextContractNumber(tx, start.getUTCFullYear()),
@@ -162,6 +191,7 @@ export async function renewContract(id: string, input: z.infer<typeof RenewInput
         spots: { create: lines.spotLines }, allocations: { create: lines.allocLines },
       },
     });
+    if (input.ejarAttachmentId) await linkEjar(tx, created.id, input.ejarAttachmentId, user);
     await tx.contract.update({ where: { id: old.id }, data: { status: ContractStatus.RENEWED } });
     await audit(user.id, 'RENEW', 'Contract', old.id, { from: old.number, to: created.number });
     return created;
@@ -170,7 +200,7 @@ export async function renewContract(id: string, input: z.infer<typeof RenewInput
 
 export async function terminateContract(id: string, input: z.infer<typeof TerminateInput>, user: AuthUser) {
   const c = await prisma.contract.findUnique({ where: { id } });
-  if (!c) throw notFound('Contract');
+  if (!c || c.archivedAt) throw notFound('Contract');
   if (!([ContractStatus.ACTIVE, ContractStatus.DRAFT] as ContractStatus[]).includes(c.status)) throw badRequest(`Cannot terminate a ${c.status} contract`);
   const date = input.date ? toDateOnly(input.date) : today();
   const updated = await prisma.contract.update({
@@ -206,6 +236,8 @@ export async function updateContract(id: string, input: Partial<ContractInputT> 
       const lines = await buildLines(tx, spots, allocations);
       await assertMinimum(tx, c.tenantId, lines.count, input.allowBelowMinimum ?? false, user);
       await assertSpotsFree(tx, lines.spotLines.map((l) => l.spotId), start, end, [id]);
+      const hasEjar = (await tx.contractAttachment.count({ where: { contractId: id, kind: AttachmentKind.EJAR } })) > 0;
+      if (!hasEjar) requireEjar(input.status ?? c.status, [...lines.spotLines, ...lines.allocLines].map((l) => l.kind), input.ejarAttachmentId);
       await tx.contractSpot.deleteMany({ where: { contractId: id } });
       await tx.contractAllocation.deleteMany({ where: { contractId: id } });
       data.spots = { create: lines.spotLines };
@@ -213,9 +245,42 @@ export async function updateContract(id: string, input: Partial<ContractInputT> 
       data.annualAmount = input.annualAmount ?? lines.total;
     } else if (input.annualAmount !== undefined) data.annualAmount = input.annualAmount;
     const updated = await tx.contract.update({ where: { id }, data });
+    if (input.ejarAttachmentId) await linkEjar(tx, id, input.ejarAttachmentId, user);
     await audit(user.id, 'UPDATE', 'Contract', id, input);
     return updated;
   }, TX);
+}
+
+/**
+ * Soft delete: contracts leave the active lists but every record stays for history / audit.
+ * A running contract is cancelled first (its spots become free).
+ */
+export async function archiveContracts(input: z.infer<typeof ArchiveInput>, user: AuthUser) {
+  return prisma.$transaction(async (tx) => {
+    const list = await tx.contract.findMany({ where: { id: { in: input.ids }, archivedAt: null }, select: { id: true, number: true, status: true, endDate: true } });
+    const now = today();
+    for (const c of list) {
+      const running = ([ContractStatus.ACTIVE, ContractStatus.DRAFT] as ContractStatus[]).includes(c.status);
+      await tx.contract.update({
+        where: { id: c.id },
+        data: {
+          archivedAt: new Date(), archivedById: user.id, archiveReason: input.reason,
+          ...(running ? { status: ContractStatus.TERMINATED, terminatedAt: now, terminationReason: input.reason, endDate: now < c.endDate ? now : c.endDate } : {}),
+        },
+      });
+    }
+    await audit(user.id, 'ARCHIVE', 'Contract', null, { ids: list.map((c) => c.id), numbers: list.map((c) => c.number), reason: input.reason });
+    return { archived: list.length };
+  }, TX);
+}
+
+export async function restoreContract(id: string, user: AuthUser) {
+  const c = await prisma.contract.findUnique({ where: { id } });
+  if (!c) throw notFound('Contract');
+  if (!c.archivedAt) throw badRequest('Contract is not archived');
+  const r = await prisma.contract.update({ where: { id }, data: { archivedAt: null, archivedById: null, archiveReason: null } });
+  await audit(user.id, 'RESTORE', 'Contract', id, { number: c.number });
+  return r;
 }
 
 /** Marks ACTIVE contracts past their end date as EXPIRED. Returns affected contract ids. */

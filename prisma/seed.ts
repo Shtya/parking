@@ -22,9 +22,8 @@ const FLOORS = [
   { code: 'GF', nameAr: 'الدور الأرضي', nameEn: 'Ground Floor', level: 0, kind: FloorKind.INDOOR },
   { code: 'MF', nameAr: 'الميزانين', nameEn: 'Mezzanine', level: 1, kind: FloorKind.INDOOR },
   { code: '1F', nameAr: 'الدور الأول (VIP)', nameEn: 'First Floor (VIP)', level: 2, kind: FloorKind.INDOOR },
-  { code: '2F', nameAr: 'الدور الثاني', nameEn: 'Second Floor', level: 3, kind: FloorKind.INDOOR },
-  { code: 'YARD', nameAr: 'الساحة الخارجية', nameEn: 'Outdoor Yard', level: 10, kind: FloorKind.OUTDOOR },
-  { code: 'SHADED', nameAr: 'الساحة المظللة', nameEn: 'Shaded Yard', level: 11, kind: FloorKind.OUTDOOR },
+  { code: '2F', nameAr: 'الدور الثاني (الردهة الرئيسية)', nameEn: 'Second Floor (Main Lobby)', level: 3, kind: FloorKind.INDOOR },
+  { code: 'YARD', nameAr: 'المواقف الخارجية', nameEn: 'External Parking', level: 10, kind: FloorKind.OUTDOOR },
 ];
 
 async function seedFloors() {

@@ -1,13 +1,23 @@
-import { ContractStatus, type Prisma } from '@prisma/client';
+import { ContractStatus, SpotDesignation, SpotKind, type Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { today, daysBetween, isoDate } from '../lib/dates';
 import { getSettings } from '../lib/settings';
 
-export type SpotStatus = 'AVAILABLE' | 'RENTED' | 'EXPIRING' | 'EXPIRED' | 'INACTIVE';
+/**
+ * Live spot status.
+ *  RENTED_UNIT  مؤجّر مع الوحدة (included with the office lease)
+ *  RENTED_PAID  مؤجّر مدفوع (extra, paid)
+ *  RENTED_FREE  إضافي غير مدفوع (extra, not charged)
+ *  INACTIVE / ACCESSIBLE / CIVIL_DEFENSE = designated by the building, not rentable
+ */
+export const SPOT_STATUSES = ['AVAILABLE', 'RENTED_UNIT', 'RENTED_PAID', 'RENTED_FREE', 'EXPIRING', 'EXPIRED', 'INACTIVE', 'ACCESSIBLE', 'CIVIL_DEFENSE'] as const;
+export type SpotStatus = (typeof SPOT_STATUSES)[number];
+const RENTED_BY_KIND: Record<SpotKind, SpotStatus> = { INCLUDED: 'RENTED_UNIT', PAID: 'RENTED_PAID', FREE: 'RENTED_FREE' };
+const BY_DESIGNATION: Partial<Record<SpotDesignation, SpotStatus>> = { OUT_OF_SERVICE: 'INACTIVE', ACCESSIBLE: 'ACCESSIBLE', CIVIL_DEFENSE: 'CIVIL_DEFENSE' };
 
 export interface SpotState {
   status: SpotStatus;
-  kind?: 'INCLUDED' | 'PAID';
+  kind?: SpotKind;
   daysLeft?: number;
   contract?: { id: string; number: string; startDate: string; endDate: string; status: ContractStatus; needsReview: boolean };
   tenant?: { id: string; nameAr: string; nameEn: string | null; code: string | null };
@@ -22,8 +32,9 @@ export async function computeSpotStates(where: Prisma.SpotWhereInput = {}): Prom
       select: {
         id: true,
         isActive: true,
+        designation: true,
         contractSpots: {
-          where: { contract: { status: { in: [ContractStatus.ACTIVE, ContractStatus.EXPIRED] } } },
+          where: { contract: { status: { in: [ContractStatus.ACTIVE, ContractStatus.EXPIRED] }, archivedAt: null } },
           select: {
             kind: true,
             contract: {
@@ -40,8 +51,9 @@ export async function computeSpotStates(where: Prisma.SpotWhereInput = {}): Prom
   const now = today();
   const out = new Map<string, SpotState>();
   for (const s of spots) {
-    if (!s.isActive) {
-      out.set(s.id, { status: 'INACTIVE' });
+    const designated = BY_DESIGNATION[s.designation] ?? (s.isActive ? undefined : 'INACTIVE');
+    if (designated) {
+      out.set(s.id, { status: designated });
       continue;
     }
     const sorted = [...s.contractSpots].sort((a, b) => b.contract.endDate.getTime() - a.contract.endDate.getTime());
@@ -56,7 +68,7 @@ export async function computeSpotStates(where: Prisma.SpotWhereInput = {}): Prom
     let status: SpotStatus;
     if (c.status === ContractStatus.EXPIRED || daysLeft < 0) status = 'EXPIRED';
     else if (daysLeft <= settings.expiringThresholdDays) status = 'EXPIRING';
-    else status = 'RENTED';
+    else status = RENTED_BY_KIND[pick.kind];
     out.set(s.id, {
       status,
       kind: pick.kind,
@@ -69,10 +81,12 @@ export async function computeSpotStates(where: Prisma.SpotWhereInput = {}): Prom
 }
 
 export function summarize(states: Iterable<SpotState>) {
-  const counts: Record<SpotStatus, number> = { AVAILABLE: 0, RENTED: 0, EXPIRING: 0, EXPIRED: 0, INACTIVE: 0 };
+  const counts = Object.fromEntries(SPOT_STATUSES.map((k) => [k, 0])) as Record<SpotStatus, number>;
   for (const s of states) counts[s.status]++;
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
-  const occupied = counts.RENTED + counts.EXPIRING;
-  const usable = total - counts.INACTIVE;
-  return { total, ...counts, occupied, occupancyRate: usable ? Math.round((occupied / usable) * 1000) / 10 : 0 };
+  const RENTED = counts.RENTED_UNIT + counts.RENTED_PAID + counts.RENTED_FREE;
+  const occupied = RENTED + counts.EXPIRING;
+  const reserved = counts.INACTIVE + counts.ACCESSIBLE + counts.CIVIL_DEFENSE;
+  const usable = total - reserved;
+  return { total, ...counts, RENTED, reserved, occupied, occupancyRate: usable ? Math.round((occupied / usable) * 1000) / 10 : 0 };
 }

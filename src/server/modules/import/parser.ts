@@ -70,7 +70,8 @@ export interface ParseResult {
 
 const ZONES: { zone: Zone; floorCode: string; paidCol: string; inclCol: string; numCol?: string }[] = [
   { zone: 'OPEN', floorCode: 'YARD', paidCol: 'C', inclCol: 'J' },
-  { zone: 'SHADED', floorCode: 'SHADED', paidCol: 'D', inclCol: 'K', numCol: 'Q' },
+  // the shaded category was cancelled by the client: its counts join External Parking (YARD) as unnumbered quantities
+  { zone: 'SHADED', floorCode: 'YARD', paidCol: 'D', inclCol: 'K' },
   { zone: '1F', floorCode: '1F', paidCol: 'E', inclCol: 'L', numCol: 'R' },
   { zone: 'MF', floorCode: 'MF', paidCol: 'F', inclCol: 'M', numCol: 'S' },
   { zone: 'GF', floorCode: 'GF', paidCol: 'G', inclCol: 'N', numCol: 'T' },
@@ -169,7 +170,7 @@ export async function parseStatement(buffer: Buffer | ArrayBuffer): Promise<Pars
     if (/TOTAL Parking on Site/i.test(str(row.getCell('Q'))) && !Object.keys(floorCapacities).length) {
       ZONES.forEach((z) => {
         const v = num(ws.getCell(`${z.inclCol}${r}`));
-        if (v > 0) floorCapacities[z.floorCode] = v;
+        if (v > 0) floorCapacities[z.floorCode] = (floorCapacities[z.floorCode] ?? 0) + v;
       });
     }
   });
@@ -216,7 +217,7 @@ export async function parseStatement(buffer: Buffer | ArrayBuffer): Promise<Pars
       const wanted = paid + included;
 
       if (!z.numCol) {
-        // open yard: unnumbered quantities
+        // external parking (open + former shaded): unnumbered quantities
         if (paid) t.allocations.push({ floorCode: z.floorCode, quantity: paid, kind: 'PAID' });
         if (included) t.allocations.push({ floorCode: z.floorCode, quantity: included, kind: 'INCLUDED' });
         continue;

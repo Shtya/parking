@@ -55,6 +55,8 @@ export function usePerm() {
   return {
     perm: (k: PermissionKey) => Boolean(row(k)?.allowed),
     needsApproval: (k: PermissionKey) => Boolean(row(k)?.requiresApproval),
+    /** permissions have arrived (use to avoid flashing hidden-money stars while loading) */
+    loaded: mounted && Boolean(data),
   };
 }
 

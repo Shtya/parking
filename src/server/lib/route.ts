@@ -4,7 +4,8 @@ import { registry, ErrorSchema } from './openapi';
 import { authenticate, requireRole, type AuthUser } from '../middleware/auth';
 import { badRequest, forbidden } from './errors';
 import type { ApiRequest, ApiResponse } from './http';
-import { resolvePermission, type PermissionKey } from './permissions';
+import { can, resolvePermission, type PermissionKey } from './permissions';
+import { maskFinance } from './finance';
 import { holdForApproval } from './approvals';
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -125,6 +126,8 @@ export function route<B extends z.ZodTypeAny | undefined = undefined, Q extends 
       }
     }
     const data = await handler({ req, res, body, query, params, user: req.user as AuthUser } as RouteCtx<B, Q, P>);
+    // financial data is removed on the server for users without "finance.view"
+    if (req.user && data !== undefined && !res.headersSent && !(await can(req.user, 'finance.view'))) return { data: maskFinance(data), status: okStatus };
     return { data, status: okStatus };
   };
   router.add(spec.method, full, handle);

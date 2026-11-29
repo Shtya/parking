@@ -4,6 +4,7 @@ import { logger } from '../../lib/logger';
 import { today, addDays, daysBetween, isoDate } from '../../lib/dates';
 import { getSettings } from '../../lib/settings';
 import { expireOverdueContracts } from '../contracts.service';
+import { purgeOrphanAttachments } from '../attachments.routes';
 import { channels, type OutboundMessage } from './channels';
 
 interface Recipient {
@@ -119,6 +120,9 @@ export async function runReminders(): Promise<ReminderRunResult> {
   const deliveries: Record<string, number> = {};
   const count = (k: string) => (deliveries[k] = (deliveries[k] ?? 0) + 1);
   const include = { tenant: { include: { contacts: true } }, spots: { include: { spot: { include: { floor: true } } } }, allocations: { include: { floor: true } } } as const;
+
+  // 0) housekeeping: uploads that were never attached to a contract
+  await purgeOrphanAttachments().catch(() => 0);
 
   // 1) expire overdue contracts and notify
   const expiredIds = await expireOverdueContracts();

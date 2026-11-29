@@ -4,13 +4,13 @@ import { z } from '../lib/zod';
 import { prisma } from '../lib/prisma';
 import { createRouter, route, IdParams } from '../lib/route';
 import { badRequest, notFound } from '../lib/errors';
-import { PERMISSIONS, ROLE_DEFAULTS, effectivePermissions } from '../lib/permissions';
+import { DEPARTMENTS, DEPARTMENT_TEMPLATES, PERMISSIONS, ROLE_DEFAULTS, effectivePermissions, isReadPermission, templateRows } from '../lib/permissions';
 import { audit } from '../lib/audit';
 
 export const usersRouter = createRouter();
 const BASE = '/api/users';
 
-const select = { id: true, email: true, name: true, phone: true, role: true, locale: true, isActive: true, receiveReminders: true, lastLoginAt: true, createdAt: true };
+const select = { id: true, email: true, name: true, phone: true, role: true, department: true, locale: true, isActive: true, receiveReminders: true, lastLoginAt: true, createdAt: true };
 
 route(usersRouter, BASE, { method: 'get', path: '/', tag: 'Users', summary: 'List users', auth: [Role.ADMIN] }, async () =>
   prisma.user.findMany({ select, orderBy: { createdAt: 'asc' } }),
@@ -24,12 +24,21 @@ const UserInput = z.object({
   locale: z.enum(['ar', 'en']).default('ar'),
   password: z.string().min(8),
   receiveReminders: z.boolean().default(true),
+  /** department template: pre-fills role + permissions (admin can change them afterwards) */
+  department: z.enum(DEPARTMENTS).nullable().optional(),
 });
 
 route(usersRouter, BASE, { method: 'post', path: '/', tag: 'Users', summary: 'Create user', auth: [Role.ADMIN], body: UserInput.openapi('UserInput') }, async ({ body, user }) => {
   const { password, ...rest } = body;
-  const created = await prisma.user.create({ data: { ...rest, passwordHash: await bcrypt.hash(password, 10) }, select });
-  await audit(user.id, 'CREATE', 'User', created.id, { email: created.email, role: created.role });
+  const role = body.department ? DEPARTMENT_TEMPLATES[body.department].role : body.role;
+  const created = await prisma.user.create({
+    data: {
+      ...rest, role, passwordHash: await bcrypt.hash(password, 10),
+      ...(body.department && role !== Role.ADMIN ? { permissions: { create: templateRows(body.department) } } : {}),
+    },
+    select,
+  });
+  await audit(user.id, 'CREATE', 'User', created.id, { email: created.email, role: created.role, department: created.department });
   return created;
 });
 
@@ -86,6 +95,13 @@ route(
     if (!target) throw notFound('User');
     if (target.role === Role.ADMIN) throw badRequest('Administrators always have every permission');
 
+    // read permissions (finance / attachments) never go through approval
+    body.permissions.forEach((r) => {
+      if (isReadPermission(r.permission)) {
+        r.requiresApproval = false;
+        r.approverId = null;
+      }
+    });
     const approverIds = [...new Set(body.permissions.filter((r) => r.allowed && r.requiresApproval).map((r) => r.approverId))];
     if (approverIds.includes(undefined) || approverIds.includes(null)) throw badRequest('Choose who approves each permission that requires approval', undefined, 'APPROVER_REQUIRED');
     if (approverIds.includes(params.id)) throw badRequest('A user cannot approve their own requests', undefined, 'SELF_APPROVER');
@@ -106,4 +122,8 @@ route(
     await audit(user.id, 'UPDATE', 'UserPermission', params.id, body.permissions);
     return effectivePermissions(params.id);
   },
+);
+
+route(usersRouter, BASE, { method: 'get', path: '/departments', tag: 'Users', summary: 'Department permission templates', auth: [Role.ADMIN] }, async () =>
+  DEPARTMENTS.map((d) => ({ department: d, role: DEPARTMENT_TEMPLATES[d].role, allow: DEPARTMENT_TEMPLATES[d].allow })),
 );

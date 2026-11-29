@@ -4,12 +4,13 @@ import Link from 'next/link';
 import { Suspense, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { FileText, Plus, Search } from 'lucide-react';
+import { FileText, FileWarning, Plus, Search, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { fmtDate, fmtMoney, fmtNumber, tenantName } from '@/lib/format';
 import type { Contract, ContractStatus, Paged } from '@/lib/types';
-import { Badge, Button, Card, ContractStatusBadge, EmptyState, ErrorState, Input, PageHeader, Select, Skeleton, Table, Td, Th } from '@/components/ui';
-import { useI18n } from '@/components/providers';
+import { Badge, Button, Card, Checkbox, ContractStatusBadge, EmptyState, ErrorState, Input, PageHeader, Select, Skeleton, Table, Td, Th } from '@/components/ui';
+import { useI18n, usePerm } from '@/components/providers';
+import { ArchiveDialog } from '@/components/record-dialogs';
 import { Pager } from '@/components/pager';
 
 const STATUSES: ContractStatus[] = ['ACTIVE', 'DRAFT', 'EXPIRED', 'RENEWED', 'TERMINATED'];
@@ -21,13 +22,37 @@ function ContractsList() {
   const [status, setStatus] = useState(sp.get('status') ?? '');
   const [expiring, setExpiring] = useState(sp.get('expiring') ?? '');
   const [review, setReview] = useState(sp.get('needsReview') ?? '');
+  // (dashboard links here with needsReview=ejar for contracts without the Ejar copy)
   const [page, setPage] = useState(1);
+  const { perm } = usePerm();
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [archiving, setArchiving] = useState(false);
+  const archived = status === 'ARCHIVED';
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['contracts', q, status, expiring, review, page],
-    queryFn: () => api<Paged<Contract>>('/contracts', { query: { q, status, expiringWithinDays: expiring, needsReview: review, page, pageSize: 25 } }),
+    queryFn: () =>
+      api<Paged<Contract>>('/contracts', {
+        query: {
+          q, status: archived ? undefined : status, archived: archived ? 'true' : undefined, expiringWithinDays: expiring,
+          needsReview: review === 'ejar' ? undefined : review, ejarMissing: review === 'ejar' ? 'true' : undefined, page, pageSize: 25,
+        },
+      }),
     placeholderData: (p) => p,
   });
-  const reset = () => setPage(1);
+  const reset = () => {
+    setPage(1);
+    setPicked(new Set());
+  };
+  const canDelete = perm('contracts.delete') && !archived;
+  const pageIds = data?.items.map((x) => x.id) ?? [];
+  const allPicked = pageIds.length > 0 && pageIds.every((id) => picked.has(id));
+  const toggle = (id: string, on: boolean) =>
+    setPicked((p) => {
+      const n = new Set(p);
+      if (on) n.add(id);
+      else n.delete(id);
+      return n;
+    });
 
   return (
     <>
@@ -35,12 +60,22 @@ function ContractsList() {
         title={t.contracts.title}
         subtitle={t.contracts.subtitle}
         actions={
-          <Link href="/contracts/new">
-            <Button>
-              <Plus className="size-4" />
-              {t.contracts.new}
-            </Button>
-          </Link>
+          <>
+            {canDelete && picked.size > 0 && (
+              <Button variant="danger" onClick={() => setArchiving(true)}>
+                <Trash2 className="size-4" />
+                {t.archive.deleteContracts} ({fmtNumber(picked.size, locale)})
+              </Button>
+            )}
+            {perm('contracts.create') && (
+              <Link href="/contracts/new">
+                <Button>
+                  <Plus className="size-4" />
+                  {t.contracts.new}
+                </Button>
+              </Link>
+            )}
+          </>
         }
       />
       <Card>
@@ -70,6 +105,7 @@ function ContractsList() {
                 {t.contractStatus[s]}
               </option>
             ))}
+            <option value="ARCHIVED">{t.archive.showArchived}</option>
           </Select>
           <Select
             value={expiring}
@@ -99,6 +135,7 @@ function ContractsList() {
             </option>
             <option value="true">{t.contracts.needsReview}</option>
             <option value="false">✓</option>
+            <option value="ejar">{t.ejar.missingBadge}</option>
           </Select>
         </div>
         {error ? (
@@ -116,6 +153,11 @@ function ContractsList() {
             <Table>
               <thead>
                 <tr>
+                  {canDelete && (
+                    <Th className="w-10">
+                      <Checkbox label="" srLabel={t.archive.selectAll} checked={allPicked} onChange={(c) => setPicked(c ? new Set([...picked, ...pageIds]) : new Set([...picked].filter((id) => !pageIds.includes(id))))} />
+                    </Th>
+                  )}
                   <Th>{t.contracts.number}</Th>
                   <Th>{t.contracts.tenant}</Th>
                   <Th>{t.common.status}</Th>
@@ -127,7 +169,12 @@ function ContractsList() {
               </thead>
               <tbody>
                 {data.items.map((c) => (
-                  <tr key={c.id} className="hover:bg-surface-2/50">
+                  <tr key={c.id} className={picked.has(c.id) ? 'bg-danger-soft/40' : 'hover:bg-surface-2/50'}>
+                    {canDelete && (
+                      <Td>
+                        <Checkbox label="" srLabel={c.number} checked={picked.has(c.id)} onChange={(on) => toggle(c.id, on)} />
+                      </Td>
+                    )}
                     <Td>
                       <Link href={`/contracts/${c.id}`} className="font-medium text-primary hover:underline">
                         {c.number}
@@ -135,6 +182,12 @@ function ContractsList() {
                       {c.needsReview && (
                         <Badge tone="amber" className="ms-2">
                           {t.contracts.needsReview}
+                        </Badge>
+                      )}
+                      {c.status === 'ACTIVE' && c.hasEjar === false && (
+                        <Badge tone="gray" className="ms-2">
+                          <FileWarning className="size-3" aria-hidden />
+                          {t.ejar.missingBadge}
                         </Badge>
                       )}
                     </Td>
@@ -165,6 +218,14 @@ function ContractsList() {
           </>
         )}
       </Card>
+      <ArchiveDialog
+        open={archiving}
+        onClose={() => setArchiving(false)}
+        kind="contracts"
+        ids={[...picked]}
+        label={data?.items.filter((c) => picked.has(c.id)).map((c) => c.number).join('، ') || t.archive.selected.replace('{n}', fmtNumber(picked.size, locale))}
+        onDone={() => setPicked(new Set())}
+      />
     </>
   );
 }
