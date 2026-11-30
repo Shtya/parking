@@ -149,7 +149,7 @@ function PlanHero() {
 export default function LoginPage() {
   const { t, locale, setLocale } = useI18n();
   return (
-    <main className="grid min-h-dvh lg:grid-cols-[1.2fr_1fr]">
+    <main className="grid grid-cols-1 min-h-dvh lg:grid-cols-[1.2fr_1fr]">
       <PlanHero />
       <div className="flex flex-col px-6 py-6 sm:px-10">
         <div className="flex items-center justify-between">

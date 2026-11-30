@@ -67,7 +67,7 @@ function GeneralSettings() {
           )
         }
       />
-      <fieldset disabled={!editable} className="grid gap-4 px-5 pb-5 sm:grid-cols-2">
+      <fieldset disabled={!editable} className="grid grid-cols-1 gap-4 px-5 pb-5 sm:grid-cols-2">
         <Field label={`${t.settings.building} (AR)`}>
           <Input value={v.buildingName.ar} onChange={(e) => setV({ ...v, buildingName: { ...v.buildingName, ar: e.target.value } })} />
         </Field>
@@ -315,7 +315,7 @@ function Users() {
           </>
         }
       >
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label={t.common.name}>
             <Input value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} />
           </Field>
@@ -391,7 +391,7 @@ function Profile() {
           </Button>
         }
       />
-      <div className="grid gap-4 px-5 pb-5 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 px-5 pb-5 sm:grid-cols-2">
         <Field label={t.common.name}>
           <Input value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
@@ -427,7 +427,7 @@ export default function SettingsPage() {
           </a>
         }
       />
-      <div className="grid gap-8 lg:grid-cols-[200px_1fr]">
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-[200px_1fr]">
         <nav aria-label={t.settings.title} className="hidden lg:block">
           <ul className="sticky top-24 space-y-0.5 text-[14px]">
             {[

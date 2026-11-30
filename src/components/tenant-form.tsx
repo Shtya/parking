@@ -93,7 +93,7 @@ export function TenantFormModal({ open, onClose, initial }: { open: boolean; onC
         </>
       }
     >
-      <form id="tenant-form" onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
+      <form id="tenant-form" onSubmit={submit} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label={`${t.tenants.nameAr} *`}>
           <Input required minLength={2} value={v.nameAr} onChange={(e) => set('nameAr', e.target.value)} />
         </Field>
@@ -174,7 +174,7 @@ export function ContactFormModal({ open, onClose, tenantId, initial }: { open: b
         </>
       }
     >
-      <form id="contact-form" onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
+      <form id="contact-form" onSubmit={submit} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label={`${t.common.name} *`}>
           <Input required minLength={2} value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} />
         </Field>

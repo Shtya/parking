@@ -458,7 +458,7 @@ export default function FloorPage({ params }: { params: Promise<{ code: string }
                 {t.floors.ofCapacity} {fmtNumber(floor.officialCapacity, locale)}
               </span>
             </summary>
-            <div className="mt-3 grid gap-1 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="mt-3 grid grid-cols-1 gap-1 sm:grid-cols-2 xl:grid-cols-3">
               {[...(map.data?.allocations ?? [])]
                 .sort((a, b) => b.quantity - a.quantity)
                 .map((a) => (

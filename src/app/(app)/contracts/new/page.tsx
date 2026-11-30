@@ -209,10 +209,10 @@ function NewContractForm() {
         subtitle={t.contracts.minimumNote}
       />
       <Steps done={[Boolean(tenantId), lines.length + allocs.length > 0]} />
-      <div className="grid gap-4 lg:grid-cols-[1fr_340px]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_340px]">
         <div className="space-y-4">
           <Card className="p-5">
-            <div className="grid gap-4 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <Field label={`${t.contracts.tenant} *`} className="sm:col-span-3">
                 <Select value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
                   <option value="">{t.contracts.chooseTenant}</option>

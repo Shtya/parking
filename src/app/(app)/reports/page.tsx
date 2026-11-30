@@ -107,7 +107,7 @@ export default function ReportsPage() {
   );
 
   const tenantSelect = (
-    <Select value={filters.tenantId ?? ''} onChange={(e) => set('tenantId', e.target.value)} className="w-56" searchable aria-label={t.report.tenant}>
+    <Select value={filters.tenantId ?? ''} onChange={(e) => set('tenantId', e.target.value)} className="w-full sm:w-56" searchable aria-label={t.report.tenant}>
       <option value="">{t.report.anyTenant}</option>
       {tenants.data?.items.map((x) => (
         <option key={x.id} value={x.id}>
@@ -118,7 +118,7 @@ export default function ReportsPage() {
     </Select>
   );
   const floorSelect = (
-    <Select value={filters.floor ?? ''} onChange={(e) => set('floor', e.target.value)} className="w-48" aria-label={t.report.floor}>
+    <Select value={filters.floor ?? ''} onChange={(e) => set('floor', e.target.value)} className="w-full sm:w-48" aria-label={t.report.floor}>
       <option value="">{t.report.anyFloor}</option>
       {floors.data?.map((f) => (
         <option key={f.code} value={f.code}>
@@ -128,7 +128,7 @@ export default function ReportsPage() {
     </Select>
   );
   const kindSelect = (
-    <Select value={filters.kind ?? ''} onChange={(e) => set('kind', e.target.value)} className="w-44" aria-label={t.report.kind}>
+    <Select value={filters.kind ?? ''} onChange={(e) => set('kind', e.target.value)} className="w-full sm:w-44" aria-label={t.report.kind}>
       <option value="">{t.report.anyKind}</option>
       {SPOT_KINDS.map((k) => (
         <option key={k} value={k}>
@@ -139,8 +139,8 @@ export default function ReportsPage() {
   );
   const dates = (fromKey: string, toKey: string, fromLabel: string, toLabel: string) => (
     <>
-      <DateInput value={filters[fromKey] ?? ''} onChange={(e) => set(fromKey, e.target.value)} placeholder={fromLabel} className="w-40" aria-label={fromLabel} />
-      <DateInput value={filters[toKey] ?? ''} onChange={(e) => set(toKey, e.target.value)} placeholder={toLabel} className="w-40" aria-label={toLabel} />
+      <DateInput value={filters[fromKey] ?? ''} onChange={(e) => set(fromKey, e.target.value)} placeholder={fromLabel} className="w-full sm:w-40" aria-label={fromLabel} />
+      <DateInput value={filters[toKey] ?? ''} onChange={(e) => set(toKey, e.target.value)} placeholder={toLabel} className="w-full sm:w-40" aria-label={toLabel} />
     </>
   );
 
@@ -154,13 +154,13 @@ export default function ReportsPage() {
       {overview.error ? (
         <ErrorState error={overview.error} onRetry={overview.refetch} />
       ) : !overview.data ? (
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {Array.from({ length: 4 }).map((_, i) => (
             <Skeleton key={i} className="h-64 rounded-panel" />
           ))}
         </div>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <OccupancyByFloor data={overview.data.byFloor} />
           <div className="grid gap-4">
             <RentTypes kinds={overview.data.kinds} />
@@ -207,12 +207,12 @@ export default function ReportsPage() {
       </div>
 
       <Card>
-        <div className="flex flex-wrap items-center gap-2 border-b border-border p-3" role="group" aria-label={t.report.filters}>
-          <Input icon={<Search />} value={filters.q ?? ''} onChange={(e) => set('q', e.target.value)} placeholder={type === 'spots' ? t.report.search : t.common.search} className="min-w-56 flex-1" />
+        <div className="grid grid-cols-2 gap-2 border-b border-border p-3 sm:flex sm:flex-wrap sm:items-center" role="group" aria-label={t.report.filters}>
+          <Input icon={<Search />} value={filters.q ?? ''} onChange={(e) => set('q', e.target.value)} placeholder={type === 'spots' ? t.report.search : t.common.search} className="col-span-2 min-w-56 flex-1" />
           {type === 'spots' && (
             <>
               {floorSelect}
-              <Select value={filters.status ?? ''} onChange={(e) => set('status', e.target.value)} className="w-48" aria-label={t.report.status}>
+              <Select value={filters.status ?? ''} onChange={(e) => set('status', e.target.value)} className="w-full sm:w-48" aria-label={t.report.status}>
                 <option value="">{t.report.anyStatus}</option>
                 <option value="RENTED">{t.status.RENTED}</option>
                 {SPOT_STATUSES.map((s) => (
@@ -228,7 +228,7 @@ export default function ReportsPage() {
           )}
           {type === 'contracts' && (
             <>
-              <Select value={filters.status ?? ''} onChange={(e) => set('status', e.target.value)} className="w-40" aria-label={t.report.status}>
+              <Select value={filters.status ?? ''} onChange={(e) => set('status', e.target.value)} className="w-full sm:w-40" aria-label={t.report.status}>
                 <option value="">{t.report.anyStatus}</option>
                 {CONTRACT_STATUSES.map((s) => (
                   <option key={s} value={s}>
@@ -254,7 +254,7 @@ export default function ReportsPage() {
                   return n;
                 });
                 setPage(1);
-              }} className="w-44" aria-label={t.report.review}>
+              }} className="w-full sm:w-44" aria-label={t.report.review}>
                 <option value="">—</option>
                 <option value="review">{t.contracts.needsReview}</option>
                 <option value="ejar">{t.ejar.missingBadge}</option>
@@ -264,16 +264,16 @@ export default function ReportsPage() {
           )}
           {type === 'tenants' && (
             <>
-              <Select value={filters.belowMinimum ?? ''} onChange={(e) => set('belowMinimum', e.target.value)} className="w-44" aria-label={t.report.belowMinimum}>
+              <Select value={filters.belowMinimum ?? ''} onChange={(e) => set('belowMinimum', e.target.value)} className="w-full sm:w-44" aria-label={t.report.belowMinimum}>
                 <option value="">—</option>
                 <option value="true">{t.report.belowMinimum}</option>
               </Select>
-              <Select value={filters.withContracts ?? ''} onChange={(e) => set('withContracts', e.target.value)} className="w-48" aria-label={t.report.withContracts}>
+              <Select value={filters.withContracts ?? ''} onChange={(e) => set('withContracts', e.target.value)} className="w-full sm:w-48" aria-label={t.report.withContracts}>
                 <option value="">—</option>
                 <option value="true">{t.report.withContracts}</option>
                 <option value="false">✕ {t.report.withContracts}</option>
               </Select>
-              <Select value={filters.archived ?? ''} onChange={(e) => set('archived', e.target.value)} className="w-36" aria-label={t.report.archived}>
+              <Select value={filters.archived ?? ''} onChange={(e) => set('archived', e.target.value)} className="w-full sm:w-36" aria-label={t.report.archived}>
                 <option value="">{t.archive.active}</option>
                 <option value="true">{t.archive.showArchived}</option>
                 <option value="all">{t.common.all}</option>

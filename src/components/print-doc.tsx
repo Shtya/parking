@@ -40,7 +40,7 @@ export function PrintDoc({
           {t.common.print}
         </Button>
       </div>
-      <article className="mx-auto flex min-h-[297mm] max-w-[210mm] flex-col bg-white px-[16mm] py-[14mm] text-[#16191c] shadow-xl print:min-h-0 print:max-w-none print:p-0 print:shadow-none">
+      <article className="mx-auto flex min-h-[297mm] max-w-[210mm] flex-col bg-white px-4 py-6 text-[#16191c] sm:px-[16mm] sm:py-[14mm] shadow-xl print:min-h-0 print:max-w-none print:p-0 print:shadow-none">
         {/* letterhead */}
         <header className="flex items-start justify-between gap-6 border-b-[3px] border-[#1446a0] pb-5">
           <div className="flex items-center gap-3">
@@ -54,7 +54,7 @@ export function PrintDoc({
             <h1 className="text-[22px] leading-tight font-extrabold text-[#1446a0]">{title}</h1>
             {reference && (
               <p className="mt-1 text-[12px] text-[#5b6168]">
-                {t.report.reference}: <b className="font-sign text-[14px] text-[#16191c]">{reference}</b>
+                {t.report.reference}: <b className="font-sign inline-block text-[14px] whitespace-nowrap text-[#16191c]" dir="ltr">{reference}</b>
               </p>
             )}
             <p className="text-[12px] text-[#5b6168]">

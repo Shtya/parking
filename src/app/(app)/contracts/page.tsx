@@ -8,7 +8,7 @@ import { FileText, FileWarning, Plus, Search, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { fmtDate, fmtMoney, fmtNumber, tenantName } from '@/lib/format';
 import type { Contract, ContractStatus, Paged } from '@/lib/types';
-import { Badge, Button, Card, Checkbox, ContractStatusBadge, EmptyState, ErrorState, Input, PageHeader, Select, Skeleton, Table, Td, Th } from '@/components/ui';
+import { Badge, Button, Card, Checkbox, ContractStatusBadge, EmptyState, ErrorState, Input, PageHeader, Select, Skeleton, Table, Td, Th, cn } from '@/components/ui';
 import { useI18n, usePerm } from '@/components/providers';
 import { ArchiveDialog } from '@/components/record-dialogs';
 import { Pager } from '@/components/pager';
@@ -79,7 +79,7 @@ function ContractsList() {
         }
       />
       <Card>
-        <div className="flex flex-wrap gap-2 border-b border-border p-3">
+        <div className="grid grid-cols-2 gap-2 border-b border-border p-3 sm:flex sm:flex-wrap">
           <Input icon={<Search />}
               value={q}
               onChange={(e) => {
@@ -87,7 +87,7 @@ function ContractsList() {
                 reset();
               }}
               placeholder={t.common.search}
-              className="min-w-56 flex-1"
+              className="col-span-2 min-w-56 flex-1"
             />
           <Select
             value={status}
@@ -95,7 +95,7 @@ function ContractsList() {
               setStatus(e.target.value);
               reset();
             }}
-            className="w-40"
+            className="w-full sm:w-40"
           >
             <option value="">
               {t.common.status}: {t.common.all}
@@ -113,7 +113,7 @@ function ContractsList() {
               setExpiring(e.target.value);
               reset();
             }}
-            className="w-48"
+            className="w-full sm:w-48"
           >
             <option value="">{t.contracts.expiringFilter} —</option>
             {[7, 30, 60, 90, 180].map((d) => (
@@ -128,7 +128,7 @@ function ContractsList() {
               setReview(e.target.value);
               reset();
             }}
-            className="w-44"
+            className="w-full sm:w-44"
           >
             <option value="">
               {t.contracts.needsReview}: {t.common.all}
@@ -150,7 +150,40 @@ function ContractsList() {
           <EmptyState icon={<FileText className="size-5" />} title={t.common.noData} />
         ) : (
           <>
-            <Table>
+            {/* phone: one card per contract — number, tenant, status, end date, spots, amount */}
+            <ul className="divide-y divide-border/70 md:hidden">
+              {data.items.map((c) => (
+                <li key={c.id} className={cn('flex items-center', picked.has(c.id) && 'bg-danger-soft/40')}>
+                  {canDelete && (
+                    <span className="ps-4">
+                      <Checkbox label="" srLabel={c.number} checked={picked.has(c.id)} onChange={(on) => toggle(c.id, on)} />
+                    </span>
+                  )}
+                  <Link href={`/contracts/${c.id}`} className="flex min-w-0 flex-1 items-start gap-3 px-4 py-3.5 active:bg-sunken">
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="font-sign text-[15px] font-bold text-accent">{c.number}</span>
+                        <ContractStatusBadge status={c.status} daysLeft={c.daysLeft} />
+                      </span>
+                      <span className="mt-0.5 block truncate text-[14px] font-semibold">{tenantName(c.tenant, locale)}</span>
+                      <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted">
+                        <span>
+                          {fmtDate(c.endDate, locale)}
+                          {c.status === 'ACTIVE' && <span className={c.daysLeft <= 30 ? ' text-danger' : ''}> · {fmtNumber(c.daysLeft, locale)} {t.common.days}</span>}
+                        </span>
+                        {c.needsReview && <Badge tone="amber">{t.contracts.needsReview}</Badge>}
+                        {c.status === 'ACTIVE' && c.hasEjar === false && <Badge tone="gray">{t.ejar.missingBadge}</Badge>}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-end">
+                      <span className="font-sign block text-[20px] leading-none font-bold">{fmtNumber(c.spotCount, locale)}</span>
+                      <span className="mt-1 block text-[11px] whitespace-nowrap text-muted">{fmtMoney(c.annualAmount, locale)}</span>
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+            <Table className="hidden md:block">
               <thead>
                 <tr>
                   {canDelete && (

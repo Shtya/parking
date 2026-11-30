@@ -113,7 +113,7 @@ export default function TenantPage({ params }: { params: Promise<{ id: string }>
         }
       />
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-1">
           <CardHeader title={t.tenants.details} />
           <dl className="space-y-3 px-5 pb-5 text-sm">
@@ -154,7 +154,7 @@ export default function TenantPage({ params }: { params: Promise<{ id: string }>
           {!data.contacts.length ? (
             <EmptyState title={t.common.noData} hint={t.tenants.reminders} />
           ) : (
-            <div className="grid gap-3 px-5 pb-5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 px-5 pb-5 sm:grid-cols-2">
               {data.contacts.map((c) => (
                 <div key={c.id} className="rounded-xl border border-border p-3">
                   <div className="flex items-start justify-between gap-2">

@@ -76,7 +76,10 @@ npm test
    | `TZ_NAME` | `Asia/Riyadh` |
    | `EMAIL_ENABLED` + `SMTP_*` + `MAIL_FROM` | بيانات مزود البريد (Resend / SendGrid / Gmail SMTP…) |
 
-3. **Deploy.** أمر البناء (`npm run vercel-build`) يشغّل `prisma generate` و `prisma migrate deploy` تلقائياً ثم `next build`.
+3. **قبل كل Deploy فيه migration جديدة:** شغّل من جهازك `npm run db:deploy` (يطبّق الـ migrations على Supabase عن طريق الـ session pooler).
+   أمر البناء على Vercel (`npm run vercel-build`) **لا يطبّق الـ migrations** — Supabase يرفض اتصالات البناء (EMAXCONNSESSION)،
+   فلو اترفع كود جديد قبل تطبيق الـ migration هيظهر خطأ زي `The column ... does not exist` وتسجيل الدخول يقف.
+   للتأكد: `npx prisma migrate status`.
 4. **مرة واحدة فقط** لملء البيانات (طوابق، أماكن، مستخدمين، استيراد الإكسل) — من جهازك على نفس `DATABASE_URL`:
 
    ```bash

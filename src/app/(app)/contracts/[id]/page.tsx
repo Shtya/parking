@@ -184,7 +184,7 @@ function ContractDetail({ id }: { id: string }) {
       />
 
       {/* the focal point: time left on the contract */}
-      <section className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-[1.3fr_1fr]">
         <div
           className={cn(
             'rounded-sheet p-5 shadow-e1',
@@ -255,7 +255,7 @@ function ContractDetail({ id }: { id: string }) {
 
       <section className="mt-6">
         <h2 className="mb-3 text-[15px] font-extrabold">{t.contracts.spots}</h2>
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {[...byFloor.entries()].map(([floor, lines]) => (
             <div key={floor} data-level={floor} className="overflow-hidden rounded-panel bg-surface shadow-e1">
               <div className="flex items-center justify-between gap-2 border-s-4 border-[var(--lv)] px-4 py-3">
@@ -449,7 +449,7 @@ function ContractDetail({ id }: { id: string }) {
         }
       >
         <p className="mb-4 text-sm text-muted">{t.contracts.renewHint}</p>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label={t.contracts.start} hint={t.common.optional}>
             <DateInput value={renew.startDate} onChange={(e) => setRenew({ ...renew, startDate: e.target.value })} />
           </Field>

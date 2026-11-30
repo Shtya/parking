@@ -113,7 +113,7 @@ function ExpiryRunway({ dash, contracts }: { dash: Dashboard; contracts: Contrac
                   {fmtMonth(active!, locale)}: <b className="font-sign text-fg">{list.length}</b> {t.dashboard.contractsCount},{' '}
                   <b className="font-sign text-fg">{fmtMoney(list.reduce((a, c) => a + Number(c.annualAmount), 0), locale)}</b>
                 </p>
-                <ul className="grid gap-x-6 gap-y-1 sm:grid-cols-2 xl:grid-cols-3">
+                <ul className="grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2 xl:grid-cols-3">
                   {list.slice(0, 12).map((c) => (
                     <li key={c.id}>
                       <Link href={`/contracts/${c.id}`} className="flex items-baseline justify-between gap-3 rounded-[6px] px-2 py-1.5 text-sm hover:bg-sunken/60">
@@ -180,7 +180,7 @@ export default function DashboardPage() {
 
       {d && active.data ? <ExpiryRunway dash={d} contracts={active.data.items} /> : <Skeleton className="h-[360px] rounded-sheet" />}
 
-      <div className="grid gap-5 lg:grid-cols-[minmax(280px,340px)_1fr]">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(280px,340px)_1fr]">
         <section aria-labelledby="levels-h" className="rounded-sheet bg-surface p-4 shadow-e1">
           <div className="mb-3 flex items-center justify-between px-1">
             <h2 id="levels-h" className="text-[15px] font-extrabold">
@@ -237,7 +237,7 @@ export default function DashboardPage() {
                 )}
               </p>
               {d.totals.needsReview > 0 && (
-                <Badge className="mt-3 bg-white/15 text-primary-fg">
+                <Badge className="mt-3 rounded-[10px] bg-white/15 text-start whitespace-normal text-primary-fg">
                   <ClipboardCheck className="size-3.5" />
                   {t.dashboard.revenueEstimate}
                 </Badge>

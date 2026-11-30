@@ -7,7 +7,7 @@ import { AlertTriangle, Plus, Search, Trash2, Users } from 'lucide-react';
 import { api } from '@/lib/api';
 import { fmtDate, fmtNumber, tenantName } from '@/lib/format';
 import type { Paged, TenantListItem } from '@/lib/types';
-import { Badge, Button, Card, Checkbox, EmptyState, ErrorState, Input, PageHeader, Select, Skeleton, Table, Td, Th } from '@/components/ui';
+import { Badge, Button, Card, Checkbox, EmptyState, ErrorState, Input, PageHeader, Select, Skeleton, Table, Td, Th, cn } from '@/components/ui';
 import { useI18n, usePerm } from '@/components/providers';
 import { ArchiveDialog } from '@/components/record-dialogs';
 import { TenantFormModal } from '@/components/tenant-form';
@@ -62,7 +62,7 @@ export default function TenantsPage() {
         }
       />
       <Card>
-        <div className="flex flex-wrap gap-2 border-b border-border p-3">
+        <div className="grid grid-cols-2 gap-2 border-b border-border p-3 sm:flex sm:flex-wrap">
           <Input icon={<Search />}
               value={q}
               onChange={(e) => {
@@ -70,7 +70,7 @@ export default function TenantsPage() {
                 setPage(1);
               }}
               placeholder={t.common.search}
-              className="min-w-56 flex-1"
+              className="col-span-2 min-w-56 flex-1"
             />
           <Select
             value={status}
@@ -79,7 +79,7 @@ export default function TenantsPage() {
               setPage(1);
               setPicked(new Set());
             }}
-            className="w-40"
+            className="w-full sm:w-40"
           >
             <option value="">{t.common.all}</option>
             <option value="ACTIVE">{t.tenants.active}</option>
@@ -102,8 +102,13 @@ export default function TenantsPage() {
             {/* mobile: re-composed as name → spots → expiry */}
             <ul className="divide-y divide-border/70 md:hidden">
               {data.items.map((x) => (
-                <li key={x.id}>
-                  <Link href={`/tenants/${x.id}`} className="flex items-center gap-3 px-4 py-3.5 active:bg-sunken">
+                <li key={x.id} className={cn('flex items-center', picked.has(x.id) && 'bg-danger-soft/40')}>
+                  {canDelete && (
+                    <span className="ps-4">
+                      <Checkbox label="" srLabel={tenantName(x, locale)} checked={picked.has(x.id)} onChange={(c) => toggle(x.id, c)} />
+                    </span>
+                  )}
+                  <Link href={`/tenants/${x.id}`} className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3.5 active:bg-sunken">
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-bold">{tenantName(x, locale)}</span>
                       <span className="mt-0.5 flex flex-wrap items-center gap-2 text-[12px] text-muted">

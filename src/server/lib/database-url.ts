@@ -18,13 +18,18 @@ export function runtimeDatabaseUrl(raw: string): string {
   return qs ? `${base}?${qs}` : base;
 }
 
-/** Migrate URL. Prefers DIRECT_URL. Pooler URLs become the project's direct host so they skip the 15-session cap. */
+/**
+ * Migrate URL. Prefers DIRECT_URL. Otherwise a Supabase pooler URL is used in SESSION mode (port 5432):
+ * migrations need a session (not the transaction pooler), and the direct host db.<ref>.supabase.co is
+ * IPv6-only, so it is unreachable from most networks. One migrate run from one machine stays far below
+ * the session pool's client cap (the cap was only a problem when the Vercel build ran migrations).
+ */
 export function migrateDatabaseUrl(raw: string, direct = process.env.DIRECT_URL): string {
   if (direct) return direct;
   if (!raw.includes('pooler.supabase.com')) return raw;
-  const match = raw.match(/^postgresql:\/\/postgres\.([a-z0-9]+):([^@]+)@[^/]+\/([^?]+)/i);
-  if (!match) return raw;
-  const [, ref, password, db] = match;
-  const q = raw.includes('?') ? raw.slice(raw.indexOf('?')) : '?sslmode=require';
-  return `postgresql://postgres:${password}@db.${ref}.supabase.co:5432/${db}${q}`;
+  const { base, params } = query(raw.replace(/(pooler\.supabase\.com):6543\b/, '$1:5432'));
+  params.delete('pgbouncer');
+  params.delete('connection_limit');
+  if (!params.has('sslmode')) params.set('sslmode', 'require');
+  return `${base}?${params.toString()}`;
 }
