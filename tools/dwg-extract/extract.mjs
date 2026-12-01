@@ -28,7 +28,8 @@ const OUT_SVG = path.join(ROOT, 'public/floors');
 const OUT_JSON = path.join(ROOT, 'prisma/data/floors');
 
 const FLOORS = [
-  { code: 'B2', file: 'Second Basement.DWG', mode: 'numbered' },
+  // B2: as-built drawing sent 01/12/2026 (feedback 2). 'Second Basement.DWG' was a proposal that was not built.
+  { code: 'B2', file: 'B2 (as-built 2026-12-01).dwg', mode: 'numbered' },
   { code: 'B1', file: 'B1.dwg', mode: 'numbered' },
   { code: 'GF', file: 'GF.dwg', mode: 'numbered' },
   { code: 'MF', file: 'MF.dwg', mode: 'numbered' },

@@ -21,7 +21,8 @@
     "db:local:init": "node scripts/local-postgres.mjs init",
     "db:local:start": "node scripts/local-postgres.mjs start",
     "db:local:stop": "node scripts/local-postgres.mjs stop",
-    "dwg:extract": "npm --prefix tools/dwg-extract install && npm --prefix tools/dwg-extract run extract"
+    "dwg:extract": "npm --prefix tools/dwg-extract install && npm --prefix tools/dwg-extract run extract",
+    "floor:sync": "tsx scripts/sync-floor-plan.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
