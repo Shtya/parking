@@ -48,6 +48,7 @@ route(
         ? {
             OR: [
               { number: { contains: query.q, mode: 'insensitive' } },
+              { ejarNumber: { contains: query.q, mode: 'insensitive' } },
               { tenant: { nameAr: { contains: query.q, mode: 'insensitive' } } },
               { tenant: { nameEn: { contains: query.q, mode: 'insensitive' } } },
               { tenant: { code: { contains: query.q, mode: 'insensitive' } } },

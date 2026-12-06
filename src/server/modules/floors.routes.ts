@@ -1,8 +1,8 @@
-import { Prisma, Role, SpotType, ContractStatus, SpotDesignation } from '@prisma/client';
+import { Prisma, SpotType, ContractStatus, SpotDesignation, FloorKind } from '@prisma/client';
 import { z } from '../lib/zod';
 import { prisma } from '../lib/prisma';
 import { createRouter, route, IdParams } from '../lib/route';
-import { badRequest, conflict, notFound } from '../lib/errors';
+import { AppError, badRequest, conflict, notFound } from '../lib/errors';
 import { audit } from '../lib/audit';
 import { isoDate } from '../lib/dates';
 import { SPOT_STATUSES, computeSpotStates, summarize } from './spot-status';
@@ -74,6 +74,88 @@ route(
     return f;
   },
 );
+
+const PLAN_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
+const MAX_PLAN = 4 * 1024 * 1024; // Vercel request limit is 4.5 MB
+
+route(
+  floorsRouter, '/api/floors',
+  {
+    method: 'post', path: '/', tag: 'Floors', summary: 'Add a floor / garage (then upload its plan)', permission: 'settings.update',
+    body: z.object({
+      code: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,6}$/, 'Code: 1–6 letters or digits, e.g. B3 or P2'),
+      nameAr: z.string().trim().min(2),
+      nameEn: z.string().trim().min(2),
+      /** where it sits in the building list */
+      position: z.enum(['BASEMENT', 'UPPER', 'OUTDOOR']),
+      officialCapacity: z.number().int().min(0).nullable().optional(),
+    }),
+  },
+  async ({ body, user }) => {
+    if (await prisma.floor.findUnique({ where: { code: body.code } })) throw conflict(`A floor with code ${body.code} already exists`, undefined, 'FLOOR_EXISTS');
+    const floors = await prisma.floor.findMany({ select: { level: true, kind: true } });
+    const indoor = floors.filter((f) => f.kind === FloorKind.INDOOR).map((f) => f.level);
+    const all = floors.map((f) => f.level);
+    // basements go below the lowest level, upper floors above the highest indoor one, outdoor areas after everything
+    let level = body.position === 'BASEMENT' ? Math.min(0, ...indoor) - 1 : body.position === 'UPPER' ? Math.max(0, ...indoor) + 1 : Math.max(10, ...all) + 1;
+    while (all.includes(level)) level += body.position === 'BASEMENT' ? -1 : 1;
+    const floor = await prisma.floor.create({
+      data: { code: body.code, nameAr: body.nameAr, nameEn: body.nameEn, level, kind: body.position === 'OUTDOOR' ? FloorKind.OUTDOOR : FloorKind.INDOOR, officialCapacity: body.officialCapacity ?? null },
+    });
+    await audit(user.id, 'CREATE', 'Floor', floor.id, { code: floor.code, nameAr: floor.nameAr });
+    return floor;
+  },
+);
+
+route(
+  floorsRouter, '/api/floors',
+  {
+    method: 'put', path: '/:code/plan', tag: 'Floors', summary: 'Upload / replace the floor plan (PNG, JPG, WebP or SVG, max 4 MB)', permission: 'settings.update', params: FloorCodeParams, upload: 'file', status: 200,
+    description: 'Send the image size as ?width=&height= (pixels). Spot positions are kept when the new plan has the same size; otherwise spots are moved off the plan to be placed again.',
+    query: z.object({ width: z.coerce.number().int().min(50).max(20000), height: z.coerce.number().int().min(50).max(20000), keepSpots: z.enum(['true', 'false']).default('false') }),
+  },
+  async ({ req, params, query, user }) => {
+    const floor = await prisma.floor.findUnique({ where: { code: params.code.toUpperCase() }, include: { plan: { select: { width: true, height: true } } } });
+    if (!floor) throw notFound('Floor');
+    const f = req.file!;
+    if (f.size > MAX_PLAN) throw new AppError(413, 'UPLOAD_TOO_LARGE', 'The plan is larger than 4 MB — export it smaller (PNG/JPG) or as SVG');
+    const head = f.buffer.subarray(0, 12);
+    const sniff =
+      head[0] === 0x89 && head.toString('latin1', 1, 4) === 'PNG' ? 'image/png'
+      : head[0] === 0xff && head[1] === 0xd8 ? 'image/jpeg'
+      : head.toString('latin1', 0, 4) === 'RIFF' && head.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp'
+      : /<svg[\s>]/i.test(f.buffer.subarray(0, 4096).toString('utf8')) ? 'image/svg+xml'
+      : null;
+    if (!sniff || !PLAN_TYPES.includes(sniff)) throw badRequest('Upload the plan as PNG, JPG, WebP or SVG (export it from AutoCAD). DWG files are converted by the developers.', undefined, 'BAD_PLAN_TYPE');
+    const sameSize = floor.plan && floor.plan.width === query.width && floor.plan.height === query.height;
+    await prisma.$transaction(async (tx) => {
+      await tx.floorPlan.upsert({
+        where: { floorId: floor.id },
+        create: { floorId: floor.id, data: new Uint8Array(f.buffer), mimeType: sniff, fileName: f.originalname || 'plan', width: query.width, height: query.height },
+        update: { data: new Uint8Array(f.buffer), mimeType: sniff, fileName: f.originalname || 'plan', width: query.width, height: query.height },
+      });
+      await tx.floor.update({
+        where: { id: floor.id },
+        data: { planKind: 'image', svgPath: `/api/floors/${floor.code}/plan?v=${Date.now()}`, viewBox: [0, 0, query.width, query.height], sourceFile: f.originalname || null },
+      });
+      // positions belong to the old drawing: unless the new one has the same size (or the user keeps them), take spots off the plan
+      if (!sameSize && query.keepSpots !== 'true') await tx.spot.updateMany({ where: { floorId: floor.id }, data: { geometry: Prisma.DbNull, geometrySource: null } });
+    });
+    await audit(user.id, 'PLAN_UPDATE', 'Floor', floor.id, { file: f.originalname, size: f.size, width: query.width, height: query.height, spotsReset: !sameSize && query.keepSpots !== 'true' });
+    return prisma.floor.findUniqueOrThrow({ where: { id: floor.id } });
+  },
+);
+
+route(floorsRouter, '/api/floors', { method: 'get', path: '/:code/plan', tag: 'Floors', summary: 'Uploaded floor plan image', params: FloorCodeParams }, async ({ params, res }) => {
+  const floor = await prisma.floor.findUnique({ where: { code: params.code.toUpperCase() }, select: { plan: true } });
+  if (!floor?.plan) throw notFound('Plan');
+  res.setHeader('cache-control', 'private, max-age=31536000, immutable'); // the URL carries a version (?v=)
+  res.setHeader('x-content-type-options', 'nosniff');
+  // an uploaded SVG is only ever shown through <img>/<image>, and this policy blocks scripts even if opened directly
+  res.setHeader('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:");
+  res.send(new Uint8Array(floor.plan.data), floor.plan.mimeType);
+  return undefined;
+});
 
 // ───────────── Spots ─────────────
 
@@ -191,7 +273,11 @@ route(
       Object.assign(data, { designation, isActive: designation === SpotDesignation.NONE, statusReason: designation === SpotDesignation.NONE ? null : reason, statusChangedAt: new Date() });
     } else if (statusReason !== undefined) data.statusReason = statusReason;
     if (body.label) {
-      const n = parseInt(body.label, 10);
+      const current = await prisma.spot.findUnique({ where: { id: params.id }, select: { floorId: true, label: true } });
+      if (!current) throw notFound('Spot');
+      if (body.label !== current.label && (await prisma.spot.findFirst({ where: { floorId: current.floorId, label: body.label }, select: { id: true } })))
+        throw conflict(`Spot number ${body.label} already exists on this floor`, undefined, 'LABEL_TAKEN');
+      const n = parseInt(body.label.replace(/^\D+/, ''), 10);
       data.number = Number.isNaN(n) ? null : n;
     }
     if (body.geometry !== undefined) {
@@ -220,8 +306,34 @@ route(
   },
 );
 
-route(spotsRouter, '/api/spots', { method: 'delete', path: '/:id', tag: 'Spots', summary: 'Delete a spot without contract history', auth: [Role.ADMIN], params: IdParams }, async ({ params, user }) => {
-  await prisma.spot.delete({ where: { id: params.id } });
-  await audit(user.id, 'DELETE', 'Spot', params.id);
+route(spotsRouter, '/api/spots', { method: 'delete', path: '/:id', tag: 'Spots', summary: 'Delete a spot (only if it was never used in a contract)', permission: 'spots.edit', params: IdParams }, async ({ params, user }) => {
+  const spot = await prisma.spot.findUnique({ where: { id: params.id }, select: { id: true, label: true, floor: { select: { code: true } }, _count: { select: { contractSpots: true } } } });
+  if (!spot) throw notFound('Spot');
+  if (spot._count.contractSpots)
+    throw conflict('This spot appears in contracts — keep it for history and mark it "out of service" instead of deleting it', undefined, 'SPOT_HAS_HISTORY');
+  await prisma.spot.delete({ where: { id: spot.id } });
+  await audit(user.id, 'DELETE', 'Spot', spot.id, { label: spot.label, floor: spot.floor.code });
   return undefined;
 });
+
+// ── add a numbered range (e.g. 1–300) — created off the plan, then placed with the layout editor ──
+route(
+  spotsRouter, '/api/spots',
+  {
+    method: 'post', path: '/range', tag: 'Spots', summary: 'Add a numbered range of spots to a floor (unplaced)', permission: 'spots.edit', status: 200,
+    body: z.object({ floorCode: z.string(), from: z.number().int().min(0), to: z.number().int().min(0), prefix: z.string().trim().max(4).optional().default('') }).refine((b) => b.to >= b.from && b.to - b.from < 2000, 'Choose at most 2000 numbers, "to" ≥ "from"'),
+  },
+  async ({ body, user }) => {
+    const floor = await prisma.floor.findUnique({ where: { code: body.floorCode.toUpperCase() } });
+    if (!floor) throw notFound('Floor');
+    const existing = new Set((await prisma.spot.findMany({ where: { floorId: floor.id }, select: { label: true } })).map((x) => x.label));
+    const data: Prisma.SpotCreateManyInput[] = [];
+    for (let n = body.from; n <= body.to; n++) {
+      const label = `${body.prefix}${n}`;
+      if (!existing.has(label)) data.push({ floorId: floor.id, label, number: n, type: floor.code === '1F' ? SpotType.VIP : floor.kind === FloorKind.OUTDOOR ? SpotType.OUTSIDE : SpotType.STANDARD });
+    }
+    if (data.length) await prisma.spot.createMany({ data });
+    await audit(user.id, 'CREATE', 'Spot', null, { floor: floor.code, range: `${body.prefix}${body.from}–${body.prefix}${body.to}`, created: data.length });
+    return { created: data.length, skipped: body.to - body.from + 1 - data.length };
+  },
+);

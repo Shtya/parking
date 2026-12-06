@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { BookOpen, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { BookOpen, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { api, isApprovalPending } from '@/lib/api';
 import { fmtDateTime } from '@/lib/format';
 import type { Channel, Department, Role, Settings, SpotType, User } from '@/lib/types';
@@ -207,6 +207,43 @@ function Users() {
   const { data } = useQuery({ queryKey: ['users'], queryFn: () => api<User[]>('/users') });
   const [open, setOpen] = useState(false);
   const [permsFor, setPermsFor] = useState<User | null>(null);
+  const [editing, setEditing] = useState<User | null>(null);
+  const [ev, setEv] = useState({ name: '', email: '', phone: '', receiveReminders: true });
+  const [deleting, setDeleting] = useState<User | null>(null);
+  const [busy, setBusy] = useState(false);
+  const openEdit = (u: User) => {
+    setEv({ name: u.name, email: u.email, phone: u.phone ?? '', receiveReminders: u.receiveReminders });
+    setEditing(u);
+  };
+  const saveEdit = async () => {
+    if (!editing) return;
+    setBusy(true);
+    try {
+      await api(`/users/${editing.id}`, { method: 'PATCH', body: { name: ev.name.trim(), email: ev.email.trim(), phone: ev.phone.trim() || null, receiveReminders: ev.receiveReminders } });
+      toast.success(t.common.saved);
+      setEditing(null);
+      qc.invalidateQueries({ queryKey: ['users'] });
+      qc.invalidateQueries({ queryKey: ['me'] });
+    } catch (e) {
+      if (!isApprovalPending(e)) toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async () => {
+    if (!deleting) return;
+    setBusy(true);
+    try {
+      await api(`/users/${deleting.id}`, { method: 'DELETE' });
+      toast.success(t.settings.userDeleted);
+      setDeleting(null);
+      qc.invalidateQueries({ queryKey: ['users'] });
+    } catch (e) {
+      if (!isApprovalPending(e)) toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
   const [v, setV] = useState({ name: '', email: '', role: 'STAFF' as Role, password: '', department: '' as Department | '' });
   const create = async () => {
     try {
@@ -278,6 +315,10 @@ function Users() {
               </Td>
               <Td className="text-xs text-muted">{fmtDateTime(u.lastLoginAt, locale)}</Td>
               <Td className="whitespace-nowrap">
+                <Button size="sm" variant="ghost" onClick={() => openEdit(u)} aria-label={t.settings.editUser} title={t.settings.editUser}>
+                  <Pencil className="size-3.5" aria-hidden />
+                  {t.common.edit}
+                </Button>
                 <Button size="sm" variant="ghost" onClick={() => setPermsFor(u)}>
                   <ShieldCheck className="size-3.5" aria-hidden />
                   {t.permissions.button}
@@ -294,12 +335,64 @@ function Users() {
                     {t.settings.changePassword}
                   </Button>
                 )}
+                {u.id !== me?.id && (
+                  <Button size="sm" variant="ghost" className="text-danger" onClick={() => setDeleting(u)} aria-label={t.settings.deleteUser} title={t.settings.deleteUser}>
+                    <Trash2 className="size-3.5" aria-hidden />
+                  </Button>
+                )}
               </Td>
             </tr>
           ))}
         </tbody>
       </Table>
       <PermissionsModal user={permsFor} users={data ?? []} open={!!permsFor} onClose={() => setPermsFor(null)} />
+      <Modal
+        open={!!editing}
+        onClose={() => !busy && setEditing(null)}
+        title={t.settings.editUser}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setEditing(null)} disabled={busy}>
+              {t.common.cancel}
+            </Button>
+            <Button onClick={saveEdit} loading={busy} disabled={ev.name.trim().length < 2 || !ev.email.includes('@')}>
+              {t.common.save}
+            </Button>
+          </>
+        }
+      >
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field label={`${t.common.name} *`}>
+            <Input value={ev.name} onChange={(e) => setEv({ ...ev, name: e.target.value })} />
+          </Field>
+          <Field label={`${t.common.email} *`}>
+            <Input dir="ltr" type="email" value={ev.email} onChange={(e) => setEv({ ...ev, email: e.target.value })} />
+          </Field>
+          <Field label={t.settings.phone}>
+            <Input dir="ltr" type="tel" value={ev.phone} onChange={(e) => setEv({ ...ev, phone: e.target.value })} />
+          </Field>
+          <div className="flex items-end pb-2">
+            <Checkbox label={t.settings.receiveReminders} checked={ev.receiveReminders} onChange={(c) => setEv({ ...ev, receiveReminders: c })} />
+          </div>
+        </div>
+      </Modal>
+      <Modal
+        open={!!deleting}
+        onClose={() => !busy && setDeleting(null)}
+        title={t.settings.deleteUser}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDeleting(null)} disabled={busy}>
+              {t.common.cancel}
+            </Button>
+            <Button variant="danger" onClick={remove} loading={busy}>
+              {t.common.yesDelete}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm leading-relaxed">{t.settings.deleteUserConfirm.replace('{name}', deleting?.name ?? '')}</p>
+      </Modal>
       <Modal
         open={open}
         onClose={() => setOpen(false)}

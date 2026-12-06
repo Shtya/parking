@@ -5,11 +5,11 @@ import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowLeft, Check, Plus, Trash2, X } from 'lucide-react';
+import { Lock, ArrowLeft, Check, Plus, Trash2, X } from 'lucide-react';
 import { api, ApiError, isApprovalPending } from '@/lib/api';
 import { floorName, fmtMoney, MONEY_HIDDEN, fmtNumber, isoToday, tenantName } from '@/lib/format';
 import { SPOT_KINDS, SPOT_STATUSES, type Contract, type Floor, type FloorMap, type MapSpot, type Paged, type Settings, type SpotKind, type SpotStatus, type SpotType, type TenantListItem } from '@/lib/types';
-import { Badge, Button, Card, CardHeader, Checkbox, Field, Input, PageHeader, Select, Skeleton, Textarea, cn, DateInput } from '@/components/ui';
+import { Badge, Button, Card, CardHeader, Checkbox, EmptyState, Field, Input, PageHeader, Select, Skeleton, Textarea, cn, DateInput } from '@/components/ui';
 import { FloorMapCanvas, SeatGrid } from '@/components/floor-map';
 import { Counter } from '@/components/motion-bits';
 import { useCan, usePerm, useI18n } from '@/components/providers';
@@ -48,7 +48,7 @@ function PlanPicker({ code, chosen, onToggle }: { code: string; chosen: Set<stri
   const svgPath = map.data?.floor.svgPath;
   const plan = useQuery({
     queryKey: ['plan', svgPath],
-    enabled: Boolean(svgPath),
+    enabled: Boolean(svgPath) && map.data?.floor.planKind !== 'image',
     staleTime: Infinity,
     queryFn: async () => (await fetch(svgPath!).then((r) => r.text())).replace(/^[\s\S]*?<svg[^>]*>/, '').replace(/<\/svg>\s*$/, ''),
   });
@@ -66,6 +66,7 @@ function PlanPicker({ code, chosen, onToggle }: { code: string; chosen: Set<stri
       <FloorMapCanvas
         viewBox={f.viewBox}
         planSvg={plan.data ?? null}
+        planImage={f.planKind === 'image' ? f.svgPath : null}
         spots={map.data.spots.filter((s) => s.geometry)}
         geometryOverride={empty}
         selectedId={null}
@@ -130,6 +131,8 @@ function NewContractForm() {
   const [notes, setNotes] = useState('');
   const [allowBelow, setAllowBelow] = useState(false);
   const [ejar, setEjar] = useState<UploadedFile | null>(null);
+  const [ejarNumber, setEjarNumber] = useState('');
+  const [ejarNumberErr, setEjarNumberErr] = useState<string | null>(null);
   const [ejarErr, setEjarErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -158,6 +161,10 @@ function NewContractForm() {
   const submit = async (status: 'ACTIVE' | 'DRAFT') => {
     setErr(null);
     if (!tenantId) return setErr(t.contracts.chooseTenant);
+    if (status === 'ACTIVE' && ejarRequired && !ejarNumber.trim()) {
+      setEjarNumberErr(t.ejar.numberRequired);
+      return setErr(t.ejar.numberRequired);
+    }
     if (status === 'ACTIVE' && ejarRequired && !ejar) {
       setEjarErr(t.ejar.required);
       return setErr(t.ejar.required);
@@ -167,7 +174,7 @@ function NewContractForm() {
       const c = await api<Contract>('/contracts', {
         method: 'POST',
         body: {
-          tenantId, startDate: start, endDate: end, status, notes: notes || null, allowBelowMinimum: allowBelow, ejarAttachmentId: ejar?.id,
+          tenantId, startDate: start, endDate: end, status, notes: notes || null, allowBelowMinimum: allowBelow, ejarAttachmentId: ejar?.id, ejarNumber: ejarRequired ? ejarNumber.trim() || null : null,
           spots: lines.map((l) => ({ spotId: l.spotId, kind: l.kind, annualPrice: l.kind !== 'PAID' || l.price === '' ? undefined : Number(l.price) })),
           allocations: allocs
             .filter((a) => a.quantity > 0)
@@ -195,6 +202,20 @@ function NewContractForm() {
     spots.data?.forEach((s) => m.set(s.floor.code, (m.get(s.floor.code) ?? 0) + 1));
     return m;
   }, [spots.data]);
+
+  if (loaded && !perm('contracts.create'))
+    return (
+      <EmptyState
+        icon={<Lock className="size-6" aria-hidden />}
+        title={t.common.noPermission}
+        hint={t.common.noPermissionHint}
+        action={
+          <Link href="/contracts">
+            <Button variant="outline">{t.contracts.title}</Button>
+          </Link>
+        }
+      />
+    );
 
   return (
     <>
@@ -224,6 +245,22 @@ function NewContractForm() {
                   ))}
                 </Select>
               </Field>
+              {ejarRequired && (
+                <Field label={`${t.ejar.number} *`} error={ejarNumberErr} className="sm:col-span-3">
+                  <Input
+                    dir="ltr"
+                    inputMode="numeric"
+                    value={ejarNumber}
+                    maxLength={40}
+                    placeholder={t.ejar.numberPh}
+                    aria-invalid={Boolean(ejarNumberErr)}
+                    onChange={(e) => {
+                      setEjarNumber(e.target.value);
+                      setEjarNumberErr(null);
+                    }}
+                  />
+                </Field>
+              )}
               <Field label={t.contracts.start}>
                 <DateInput value={start} onChange={(e) => setStart(e.target.value)} />
               </Field>

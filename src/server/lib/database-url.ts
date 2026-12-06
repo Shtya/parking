@@ -13,7 +13,9 @@ export function runtimeDatabaseUrl(raw: string): string {
   if (!raw.includes('pooler.supabase.com')) return raw;
   const { base, params } = query(raw.replace(/(pooler\.supabase\.com):5432\b/, '$1:6543'));
   if (!params.has('pgbouncer')) params.set('pgbouncer', 'true');
-  if (!params.has('connection_limit')) params.set('connection_limit', '1');
+  // 3, not 1: with a single connection any query issued while a transaction is open waits for that
+  // transaction and times out (this broke contract creation in production). The transaction pooler multiplexes them.
+  if (!params.has('connection_limit')) params.set('connection_limit', '3');
   const qs = params.toString();
   return qs ? `${base}?${qs}` : base;
 }

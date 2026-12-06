@@ -2,12 +2,14 @@
 
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpLeft, ArrowUpRight, Layers } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowUpLeft, ArrowUpRight, Layers, Plus } from 'lucide-react';
 import { api } from '@/lib/api';
 import { fmtNumber, floorName } from '@/lib/format';
 import { SPOT_STATUSES, type Floor } from '@/lib/types';
-import { ErrorState, LevelSign, PageHeader, Skeleton, StatusSwatch, cn } from '@/components/ui';
-import { useI18n } from '@/components/providers';
+import { Button, ErrorState, LevelSign, PageHeader, Skeleton, StatusSwatch, cn } from '@/components/ui';
+import { useI18n, usePerm } from '@/components/providers';
+import { FloorPlanDialog } from '@/components/floor-plan-dialog';
 import { occupancyOf } from '@/components/level-stack';
 import { OccupancyRate } from '@/components/occupancy-rate';
 
@@ -101,6 +103,8 @@ function FloorCard({ f }: { f: Floor }) {
 
 export default function FloorsPage() {
   const { t, locale } = useI18n();
+  const { perm } = usePerm();
+  const [adding, setAdding] = useState(false);
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ['floors'], queryFn: () => api<Floor[]>('/floors') });
   if (error) return <ErrorState error={error} onRetry={refetch} />;
   const totals = data?.reduce(
@@ -114,7 +118,19 @@ export default function FloorsPage() {
 
   return (
     <>
-      <PageHeader title={t.floors.title} subtitle={t.floors.overviewSubtitle} />
+      <PageHeader
+        title={t.floors.title}
+        subtitle={t.floors.overviewSubtitle}
+        actions={
+          perm('settings.update') && (
+            <Button onClick={() => setAdding(true)}>
+              <Plus className="size-4" />
+              {t.planEditor.addFloor}
+            </Button>
+          )
+        }
+      />
+      <FloorPlanDialog open={adding} onClose={() => setAdding(false)} />
 
       {/* whole site — one compact strip */}
       {totals ? (

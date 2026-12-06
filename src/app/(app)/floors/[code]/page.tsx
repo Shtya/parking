@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'motion/react';
 import { toast } from 'sonner';
-import { CalendarClock, CheckSquare, ExternalLink, History, Info, MousePointerClick, PenSquare, RotateCw, Save, Search, ShieldAlert, Trash2, X } from 'lucide-react';
+import { CalendarClock, CheckSquare, ExternalLink, History, ImageUp, Info, MousePointerClick, PenSquare, RotateCw, Save, Search, ShieldAlert, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { api, ApiError, isApprovalPending } from '@/lib/api';
 import { fmtDate, fmtDateTime, fmtMoney, fmtNumber, floorName, tenantName } from '@/lib/format';
 import { D, EASE_INOUT, EASE_OUT } from '@/lib/motion';
@@ -16,6 +16,8 @@ import { usePerm, useI18n } from '@/components/providers';
 import { FloorMapCanvas, SeatGrid } from '@/components/floor-map';
 import { LevelChips, LevelStack, occupancyOf } from '@/components/level-stack';
 import { OccupancyRate } from '@/components/occupancy-rate';
+import { SpotEditorTools } from '@/components/spot-editor-tools';
+import { FloorPlanDialog } from '@/components/floor-plan-dialog';
 
 const ALL: SpotStatus[] = [...SPOT_STATUSES];
 const DESIGNATIONS: SpotDesignation[] = ['NONE', 'OUT_OF_SERVICE', 'ACCESSIBLE', 'CIVIL_DEFENSE'];
@@ -133,7 +135,7 @@ function SpotLens({ spot, floorCode, onClose, onChanged }: { spot: MapSpot; floo
         )}
 
         <div className="mt-5 flex flex-wrap gap-2">
-          {spot.contract && (spot.status === 'EXPIRING' || spot.status === 'EXPIRED') && (
+          {spot.contract && (spot.status === 'EXPIRING' || spot.status === 'EXPIRED') && perm('contracts.renew') && (
             <Link href={`/contracts/${spot.contract.id}?renew=1`}>
               <Button size="sm">
                 <CalendarClock className="size-3.5" />
@@ -149,7 +151,7 @@ function SpotLens({ spot, floorCode, onClose, onChanged }: { spot: MapSpot; floo
               </Button>
             </Link>
           )}
-          {spot.status === 'AVAILABLE' && (
+          {spot.status === 'AVAILABLE' && perm('contracts.create') && (
             <Link href={`/contracts/new?spots=${spot.id}`}>
               <Button size="sm">{t.floors.newContract}</Button>
             </Link>
@@ -271,10 +273,13 @@ export default function FloorPage({ params }: { params: Promise<{ code: string }
   const svgPath = map.data?.floor.svgPath;
   const plan = useQuery({
     queryKey: ['plan', svgPath],
-    enabled: Boolean(svgPath),
+    // uploaded plans are drawn as an <image>; only the DWG-generated SVGs are inlined
+    enabled: Boolean(svgPath) && map.data?.floor.planKind !== 'image',
     staleTime: Infinity,
     queryFn: async () => (await fetch(svgPath!).then((r) => r.text())).replace(/^[\s\S]*?<svg[^>]*>/, '').replace(/<\/svg>\s*$/, ''),
   });
+  const planImage = map.data?.floor.planKind === 'image' ? map.data.floor.svgPath : null;
+  const [planOpen, setPlanOpen] = useState(false);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -301,6 +306,10 @@ export default function FloorPage({ params }: { params: Promise<{ code: string }
     setEditMode(false);
     setSelectMode(false);
   }, [code]);
+  const canEditLayout = perm('spots.edit');
+  useEffect(() => {
+    if (canEditLayout && new URLSearchParams(window.location.search).get('edit') === '1') setEditMode(true);
+  }, [code, canEditLayout]);
 
   const spots = useMemo(() => map.data?.spots ?? [], [map.data]);
   const selected = spots.find((s) => s.id === selectedId) ?? null;
@@ -351,7 +360,9 @@ export default function FloorPage({ params }: { params: Promise<{ code: string }
       const dy = pt.y - base.cy;
       geo = { cx: pt.x, cy: pt.y, points: base.points.map(([x, y]) => [x + dx, y + dy]) };
     } else {
-      geo = { cx: pt.x, cy: pt.y, points: [[pt.x - 125, pt.y - 250], [pt.x + 125, pt.y - 250], [pt.x + 125, pt.y + 250], [pt.x - 125, pt.y + 250]] };
+      const vb = map.data?.floor.viewBox;
+      const w = vb ? Math.max(vb[2], vb[3]) / 45 : 125; // half width of a stall (resize with +/- if needed)
+      geo = { cx: pt.x, cy: pt.y, points: [[pt.x - w, pt.y - 2 * w], [pt.x + w, pt.y - 2 * w], [pt.x + w, pt.y + 2 * w], [pt.x - w, pt.y + 2 * w]] };
     }
     setEdits((e) => new Map(e).set(selected.id, geo));
   };
@@ -360,6 +371,13 @@ export default function FloorPage({ params }: { params: Promise<{ code: string }
     const g = edits.has(selected.id) ? edits.get(selected.id) : selected.geometry;
     if (!g) return;
     setEdits((e) => new Map(e).set(selected.id, { ...g, points: g.points.map(([x, y]) => [g.cx - (y - g.cy), g.cy + (x - g.cx)] as [number, number]) }));
+  };
+  /** grow / shrink the selected spot around its centre (uploaded plans come in any scale) */
+  const resize = (f: number) => {
+    if (!selected) return;
+    const g = edits.has(selected.id) ? edits.get(selected.id) : selected.geometry;
+    if (!g) return;
+    setEdits((e) => new Map(e).set(selected.id, { ...g, points: g.points.map(([x, y]) => [g.cx + (x - g.cx) * f, g.cy + (y - g.cy) * f] as [number, number]) }));
   };
   const saveLayout = async () => {
     setSaving(true);
@@ -415,7 +433,7 @@ export default function FloorPage({ params }: { params: Promise<{ code: string }
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Input icon={<Search />} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t.floors.searchSpot} aria-label={t.floors.searchSpot} className="w-56" />
-            {!editMode && (
+            {!editMode && perm('contracts.create') && (
               <Button
                 variant={selectMode ? 'highlight' : 'outline'}
                 aria-pressed={selectMode}
@@ -487,6 +505,12 @@ export default function FloorPage({ params }: { params: Promise<{ code: string }
                   <RotateCw className="size-3.5" />
                   {t.floors.rotate}
                 </Button>
+                <Button size="sm" variant="outline" disabled={!selected} onClick={() => resize(1.15)} aria-label={t.planEditor.bigger} title={t.planEditor.bigger}>
+                  <ZoomIn className="size-3.5" />
+                </Button>
+                <Button size="sm" variant="outline" disabled={!selected} onClick={() => resize(1 / 1.15)} aria-label={t.planEditor.smaller} title={t.planEditor.smaller}>
+                  <ZoomOut className="size-3.5" />
+                </Button>
                 <Button size="sm" variant="outline" disabled={!selected} onClick={() => selected && setEdits((e) => new Map(e).set(selected.id, null))}>
                   <Trash2 className="size-3.5" />
                   {t.floors.removeFromMap}
@@ -495,6 +519,21 @@ export default function FloorPage({ params }: { params: Promise<{ code: string }
                   <Save className="size-3.5" />
                   {t.floors.saveLayout} {edits.size ? `(${edits.size})` : ''}
                 </Button>
+                {perm('settings.update') && (
+                  <Button size="sm" variant="outline" onClick={() => setPlanOpen(true)}>
+                    <ImageUp className="size-3.5" />
+                    {t.planEditor.changePlan}
+                  </Button>
+                )}
+                <SpotEditorTools
+                  floorCode={code}
+                  selected={selected}
+                  onChanged={() => {
+                    refresh();
+                    if (selected && !spots.some((s) => s.id === selected.id)) setSelectedId(null);
+                  }}
+                  onCreated={(id) => setSelectedId(id)}
+                />
               </div>
             </motion.div>
           )}
@@ -515,6 +554,7 @@ export default function FloorPage({ params }: { params: Promise<{ code: string }
               <FloorMapCanvas
                 viewBox={floor.viewBox}
                 planSvg={plan.data ?? null}
+                planImage={planImage}
                 spots={placed}
                 geometryOverride={edits}
                 selectedId={selectedId}
@@ -598,7 +638,19 @@ export default function FloorPage({ params }: { params: Promise<{ code: string }
             </div>
           ) : (
             <div className="rounded-sheet bg-surface p-5 shadow-e1">
-              <p className="mb-4 text-sm text-muted">{t.floors.noMap}</p>
+              {perm('settings.update') ? (
+                <div className="mb-4 flex flex-wrap items-center gap-3 rounded-input bg-sunken/60 px-4 py-3">
+                  <p className="flex-1 text-sm">
+                    <b>{t.planEditor.noPlan}</b> <span className="text-muted">{t.planEditor.uploadFirst}</span>
+                  </p>
+                  <Button size="sm" onClick={() => setPlanOpen(true)}>
+                    <ImageUp className="size-3.5" />
+                    {t.planEditor.upload}
+                  </Button>
+                </div>
+              ) : (
+                <p className="mb-4 text-sm text-muted">{t.floors.noMap}</p>
+              )}
               <SeatGrid spots={spots} selectedId={selectedId} multiSelected={multi} highlight={highlight} visibleStatuses={visible} onSpotClick={onSpotClick} />
             </div>
           )}
@@ -646,6 +698,7 @@ export default function FloorPage({ params }: { params: Promise<{ code: string }
           </Button>
         </div>
       )}
+      {floor && <FloorPlanDialog open={planOpen} onClose={() => setPlanOpen(false)} floor={floor} />}
     </div>
   );
 }

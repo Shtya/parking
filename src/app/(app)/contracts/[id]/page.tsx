@@ -31,7 +31,7 @@ function ContractDetail({ id }: { id: string }) {
   const [renewEjar, setRenewEjar] = useState<UploadedFile | null>(null);
   const [attachEjar, setAttachEjar] = useState<UploadedFile | null>(null);
   const [busy, setBusy] = useState(false);
-  const [renew, setRenew] = useState({ startDate: '', increase: 0, notes: '' });
+  const [renew, setRenew] = useState({ startDate: '', increase: 0, notes: '', ejarNumber: '' });
   const [term, setTerm] = useState({ date: isoToday(), reason: '' });
 
   useEffect(() => {
@@ -47,12 +47,13 @@ function ContractDetail({ id }: { id: string }) {
 
   const renewNeedsEjar = needsEjar([...(c.spots ?? []).map((s) => s.kind), ...(c.allocations ?? []).map((a) => a.kind)]);
   const doRenew = async () => {
+    if (renewNeedsEjar && !renew.ejarNumber.trim()) return toast.error(t.ejar.numberRequired);
     if (renewNeedsEjar && !renewEjar) return toast.error(t.ejar.required);
     setBusy(true);
     try {
       const n = await api<Contract>(`/contracts/${id}/renew`, {
         method: 'POST',
-        body: { startDate: renew.startDate || undefined, priceIncreasePercent: renew.increase || undefined, notes: renew.notes || undefined, ejarAttachmentId: renewEjar?.id },
+        body: { startDate: renew.startDate || undefined, priceIncreasePercent: renew.increase || undefined, notes: renew.notes || undefined, ejarAttachmentId: renewEjar?.id, ejarNumber: renew.ejarNumber.trim() || undefined },
       });
       toast.success(`${t.contracts.renew}: ${n.number}`);
       invalidate();
@@ -196,6 +197,11 @@ function ContractDetail({ id }: { id: string }) {
             <p className={cn('stencil mt-2 text-stencil', c.daysLeft <= 30 ? 'text-danger' : c.daysLeft <= 60 ? 'text-warning' : 'text-fg')}>{fmtNumber(Math.abs(c.daysLeft), locale)}</p>
           ) : (
             <p className="stencil mt-2 text-[26px] text-muted">{fmtDate(c.terminatedAt ?? c.endDate, locale)}</p>
+          )}
+          {c.ejarNumber && (
+            <p className="mt-3 text-[13px] text-muted">
+              {t.ejar.number}: <b className="font-sign text-[14px] text-fg" dir="ltr">{c.ejarNumber}</b>
+            </p>
           )}
           <p className="mt-3 text-[14px]">
             <span className="font-semibold">{fmtDate(c.startDate, locale)}</span> <span className="text-muted">–</span>{' '}
@@ -459,6 +465,11 @@ function ContractDetail({ id }: { id: string }) {
           <Field label={t.common.notes} className="sm:col-span-2">
             <Textarea value={renew.notes} onChange={(e) => setRenew({ ...renew, notes: e.target.value })} />
           </Field>
+          {renewNeedsEjar && (
+            <Field label={`${t.ejar.number} *`} className="sm:col-span-2">
+              <Input dir="ltr" inputMode="numeric" maxLength={40} placeholder={t.ejar.numberPh} value={renew.ejarNumber} onChange={(e) => setRenew({ ...renew, ejarNumber: e.target.value })} />
+            </Field>
+          )}
           {renewNeedsEjar && <EjarUpload className="sm:col-span-2" required value={renewEjar} onChange={setRenewEjar} />}
         </div>
       </Modal>

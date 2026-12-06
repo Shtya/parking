@@ -30,7 +30,9 @@ describe('contracts', () => {
     const body = { tenantId: ctx.tenant.id, startDate: isoIn(-300), spots: [{ spotId: ctx.spots[0].id }, { spotId: ctx.spots[1].id, kind: 'INCLUDED' }] };
     const res = await request(app).post('/api/contracts').set(staff).send(body);
     expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('EJAR_REQUIRED');
+    expect(res.body.error.code).toBe('EJAR_NUMBER_REQUIRED');
+    const noPdf = await request(app).post('/api/contracts').set(staff).send({ ...body, ejarNumber: '10425874963' });
+    expect(noPdf.body.error.code).toBe('EJAR_REQUIRED');
     // only PDFs are accepted
     const bad = await request(app).post('/api/attachments').set(staff).attach('file', Buffer.from('not a pdf'), 'x.pdf');
     expect(bad.body.error.code).toBe('NOT_PDF');
@@ -42,7 +44,7 @@ describe('contracts', () => {
       startDate: isoIn(-300),
       spots: [{ spotId: ctx.spots[0].id }, { spotId: ctx.spots[1].id, kind: 'INCLUDED' }],
       allocations: [{ floorCode: 'YARD', quantity: 2 }],
-      ejarAttachmentId: await uploadEjar(staff),
+      ejarNumber: '10425874963', ejarAttachmentId: await uploadEjar(staff),
     });
     expect(res.status).toBe(201);
     contractId = res.body.id;
@@ -78,7 +80,7 @@ describe('contracts', () => {
   });
 
   it('renews a contract for the next year and keeps history', async () => {
-    const res = await request(app).post(`/api/contracts/${contractId}/renew`).set(auth).send({ priceIncreasePercent: 10, ejarAttachmentId: await uploadEjar(auth) });
+    const res = await request(app).post(`/api/contracts/${contractId}/renew`).set(auth).send({ priceIncreasePercent: 10, ejarNumber: '10425874963', ejarAttachmentId: await uploadEjar(auth) });
     expect(res.status).toBe(201);
     expect(res.body.renewedFrom.id).toBe(contractId);
     expect(Number(res.body.annualAmount)).toBe(13200);

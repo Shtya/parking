@@ -9,7 +9,7 @@ let owner: Record<string, string>;
 let staff: Record<string, string>;
 let ids: { admin: string; owner: string; staff: string };
 
-const contractBody = async (spots: string[], startDays = 0) => ({ tenantId: ctx.tenant.id, startDate: isoIn(startDays), spots: spots.map((spotId) => ({ spotId })), ejarAttachmentId: await uploadEjar(staff) });
+const contractBody = async (spots: string[], startDays = 0) => ({ tenantId: ctx.tenant.id, startDate: isoIn(startDays), spots: spots.map((spotId) => ({ spotId })), ejarNumber: '10425874963', ejarAttachmentId: await uploadEjar(staff) });
 
 describe('approval cycle', () => {
   beforeAll(async () => {

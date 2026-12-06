@@ -60,10 +60,16 @@ route(
   },
 );
 
-route(usersRouter, BASE, { method: 'delete', path: '/:id', tag: 'Users', summary: 'Delete user', auth: [Role.ADMIN], params: IdParams }, async ({ params, user }) => {
+route(usersRouter, BASE, { method: 'delete', path: '/:id', tag: 'Users', summary: 'Delete user (past actions stay in the audit log)', auth: [Role.ADMIN], params: IdParams }, async ({ params, user }) => {
   if (params.id === user.id) throw badRequest('You cannot delete yourself');
-  await prisma.user.delete({ where: { id: params.id } });
-  await audit(user.id, 'DELETE', 'User', params.id);
+  const target = await prisma.user.findUnique({ where: { id: params.id }, select: { id: true, name: true, email: true, role: true, isActive: true } });
+  if (!target) throw notFound('User');
+  if (target.role === Role.ADMIN && target.isActive && (await prisma.user.count({ where: { role: Role.ADMIN, isActive: true } })) <= 1)
+    throw badRequest('This is the last active administrator', undefined, 'LAST_ADMIN');
+  // requests waiting for this person's decision go to the admin who deletes them (they would be lost otherwise)
+  const handedOver = await prisma.approvalRequest.updateMany({ where: { approverId: target.id, status: 'PENDING' }, data: { approverId: user.id } });
+  await prisma.user.delete({ where: { id: target.id } });
+  await audit(user.id, 'DELETE', 'User', target.id, { name: target.name, email: target.email, role: target.role, approvalsHandedOver: handedOver.count });
   return undefined;
 });
 

@@ -35,6 +35,7 @@ export function ContractEditModal({ open, onClose, contract: c, floors }: { open
     start: c.startDate.slice(0, 10),
     end: c.endDate.slice(0, 10),
     notes: c.notes ?? '',
+    ejarNumber: c.ejarNumber ?? '',
     spots: (c.spots ?? []).map<SpotRowEdit>((s) => ({ spotId: s.spot.id, label: s.spot.label, floor: s.spot.floor.code, kind: s.kind, price: s.annualPrice ?? '' })),
     allocs: (c.allocations ?? []).map<AllocEdit>((a) => ({ floorCode: a.floor.code, quantity: a.quantity, kind: a.kind, price: a.annualPrice === null ? '' : String(Number(a.annualPrice)) })),
   });
@@ -66,7 +67,11 @@ export function ContractEditModal({ open, onClose, contract: c, floors }: { open
     if (ejarRequired && !ejar) return setErr(t.ejar.required);
     setBusy(true);
     try {
-      const body: Record<string, unknown> = { startDate: v.start, endDate: v.end, notes: v.notes || null };
+      if (c.status === 'ACTIVE' && needsEjar(kinds) && !v.ejarNumber.trim()) {
+        setBusy(false);
+        return setErr(t.ejar.numberRequired);
+      }
+      const body: Record<string, unknown> = { startDate: v.start, endDate: v.end, notes: v.notes || null, ejarNumber: v.ejarNumber.trim() || null };
       if (linesDirty) {
         body.spots = v.spots.map((s) => ({ spotId: s.spotId, kind: s.kind, annualPrice: s.kind !== 'PAID' || s.price === '' || !finance ? undefined : Number(s.price) }));
         body.allocations = v.allocs
@@ -203,6 +208,9 @@ export function ContractEditModal({ open, onClose, contract: c, floors }: { open
           </div>
         </section>
 
+        <Field label={needsEjar(kinds) ? `${t.ejar.number} *` : t.ejar.number}>
+          <Input dir="ltr" inputMode="numeric" maxLength={40} placeholder={t.ejar.numberPh} value={v.ejarNumber} onChange={(e) => setV({ ...v, ejarNumber: e.target.value })} />
+        </Field>
         <Field label={t.common.notes}>
           <Textarea value={v.notes} onChange={(e) => setV({ ...v, notes: e.target.value })} />
         </Field>

@@ -64,7 +64,7 @@ export function PrintDoc({
         </header>
         {subtitle && <div className="mt-5">{subtitle}</div>}
         <main className="mt-6 flex-1">{ready ? children : <p className="text-[#5b6168]">{t.common.loading}</p>}</main>
-        <footer className="mt-10 flex items-end justify-between gap-6 border-t border-[#d9dcd6] pt-4 text-[11px] text-[#5b6168]">
+        <footer className="mt-10 flex break-inside-avoid items-end justify-between gap-6 border-t border-[#d9dcd6] pt-4 text-[11px] text-[#5b6168]">
           <p className="max-w-[60%]">{t.report.confidential}</p>
           <div className="text-center">
             <div className="mb-1 h-10 w-44 border-b border-[#9aa0a6]" />
@@ -92,8 +92,8 @@ export function DocFacts({ items }: { items: [string, ReactNode][] }) {
 
 export function DocSection({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="mt-7 break-inside-avoid-page">
-      <h2 className="mb-3 flex items-center gap-2 text-[14px] font-extrabold text-[#1446a0]">
+    <section className="mt-7">
+      <h2 className="mb-3 flex break-after-avoid items-center gap-2 text-[14px] font-extrabold text-[#1446a0]">
         <span className="h-4 w-1 rounded-full bg-[#1446a0]" aria-hidden />
         {title}
       </h2>
@@ -102,13 +102,17 @@ export function DocSection({ title, children }: { title: string; children: React
   );
 }
 
+const short = (c: ReactNode) => typeof c === 'string' && c.length <= 24;
+
 export function DocTable({ head, rows, foot }: { head: string[]; rows: ReactNode[][]; foot?: ReactNode[] }) {
+  // wide tables (7+ columns) use a smaller type so every column fits the A4 width
+  const dense = head.length >= 7;
   return (
-    <table className="w-full border-collapse text-[12px]">
+    <table className={`doc-table w-full border-collapse ${dense ? 'text-[10.5px]' : 'text-[12px]'}`}>
       <thead>
         <tr className="bg-[#1446a0] text-white">
           {head.map((h) => (
-            <th key={h} className="px-2.5 py-2 text-start font-bold first:rounded-ss-[6px] last:rounded-se-[6px]">
+            <th key={h} className={`py-2 text-start font-bold first:rounded-ss-[6px] last:rounded-se-[6px] ${dense ? 'px-1.5' : 'px-2.5'}`}>
               {h}
             </th>
           ))}
@@ -118,24 +122,22 @@ export function DocTable({ head, rows, foot }: { head: string[]; rows: ReactNode
         {rows.map((r, i) => (
           <tr key={i} className="break-inside-avoid odd:bg-white even:bg-[#f3f4f2]">
             {r.map((c, j) => (
-              <td key={j} className="border-b border-[#e4e6e1] px-2.5 py-1.5 align-top">
+              <td key={j} className={`border-b border-[#e4e6e1] py-1.5 align-top ${dense ? 'px-1.5' : 'px-2.5'} ${short(c) ? 'whitespace-nowrap' : 'break-words'}`}>
                 {c}
               </td>
             ))}
           </tr>
         ))}
-      </tbody>
-      {foot && (
-        <tfoot>
-          <tr className="bg-[#eef2fb] font-bold">
+        {foot && (
+          <tr className="doc-total break-inside-avoid bg-[#eef2fb] font-bold">
             {foot.map((c, j) => (
-              <td key={j} className="px-2.5 py-2">
+              <td key={j} className="px-2.5 py-2 whitespace-nowrap">
                 {c}
               </td>
             ))}
           </tr>
-        </tfoot>
-      )}
+        )}
+      </tbody>
     </table>
   );
 }

@@ -10,6 +10,8 @@ import { useI18n } from './providers';
 export interface FloorMapProps {
   viewBox: [number, number, number, number];
   planSvg: string | null;
+  /** uploaded plan (PNG/JPG/WebP/SVG) — drawn as an image under the spots */
+  planImage?: string | null;
   spots: MapSpot[];
   geometryOverride: Map<string, Geometry | null>;
   selectedId: string | null;
@@ -114,6 +116,7 @@ export function FloorMapCanvas(p: FloorMapProps) {
             }}
           >
             <StatusPatternDefs />
+            {p.planImage && <image href={p.planImage} x={vx} y={vy} width={vw} height={vh} preserveAspectRatio="none" style={{ pointerEvents: 'none' }} />}
             {p.planSvg && <PlanLayer svg={p.planSvg} />}
             <g>
               {p.spots.map((s) => {

@@ -73,11 +73,13 @@ model Floor {
   viewBox          Json? // [x, y, w, h] in SVG units
   officialCapacity Int? // capacity as per the management statement
   sourceFile       String? // original DWG
+  planKind         String? // null/"svg" = generated from DWG (inlined) · "image" = uploaded from the app (shown as <image>)
   notes            String?
   spots            Spot[]
   allocations      ContractAllocation[]
   createdAt        DateTime             @default(now())
   updatedAt        DateTime             @updatedAt
+  plan             FloorPlan?
 }
 
 enum SpotType {
@@ -207,6 +209,7 @@ model Contract {
   annualAmount      Decimal                @default(0) @db.Decimal(12, 2)
   currency          String                 @default("SAR")
   needsReview       Boolean                @default(false) // imported with missing data (price/dates)
+  ejarNumber        String? // رقم العقد الإلكتروني في منصة إيجار (required with the Ejar PDF for included / paid spots)
   notes             String?
   renewedFromId     String?                @unique
   renewedFrom       Contract?              @relation("Renewal", fields: [renewedFromId], references: [id])
@@ -437,4 +440,16 @@ model ContractAttachment {
   uploadedBy   User?          @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
 
   @@index([contractId])
+}
+
+/// Plan uploaded from the app (PNG / JPG / WebP / SVG). Kept apart from Floor so floor lists never load the bytes.
+model FloorPlan {
+  floorId   String   @id
+  data      Bytes
+  mimeType  String
+  fileName  String
+  width     Int
+  height    Int
+  updatedAt DateTime @updatedAt
+  floor     Floor    @relation(fields: [floorId], references: [id], onDelete: Cascade)
 }

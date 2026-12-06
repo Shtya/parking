@@ -36,6 +36,8 @@ export const ContractInput = z
     allowBelowMinimum: z.boolean().default(false),
     /** id returned by POST /api/attachments — the signed Ejar contract (PDF). Required for active contracts with included or paid spots. */
     ejarAttachmentId: z.string().optional(),
+    /** رقم العقد الإلكتروني في منصة إيجار — required together with the PDF for included / paid spots */
+    ejarNumber: z.string().trim().max(40).nullable().optional(),
   })
   .openapi('ContractInput');
 export type ContractInputT = z.infer<typeof ContractInput>;
@@ -52,6 +54,8 @@ export const RenewInput = z
     allowBelowMinimum: z.boolean().default(false),
     /** the renewed contract's Ejar copy (PDF) */
     ejarAttachmentId: z.string().optional(),
+    /** رقم العقد الإلكتروني في منصة إيجار — required together with the PDF for included / paid spots */
+    ejarNumber: z.string().trim().max(40).nullable().optional(),
   })
   .openapi('RenewInput');
 
@@ -73,13 +77,16 @@ async function linkEjar(tx: Tx, contractId: string, attachmentId: string, user: 
   await tx.contractAttachment.update({ where: { id: a.id }, data: { contractId, kind: AttachmentKind.EJAR } });
 }
 
-function requireEjar(status: ContractStatus, kinds: SpotKind[], attachmentId: string | undefined) {
-  if (status === ContractStatus.ACTIVE && needsEjar(kinds) && !attachmentId)
+function requireEjar(status: ContractStatus, kinds: SpotKind[], attachmentId: string | undefined, ejarNumber: string | null | undefined) {
+  if (status !== ContractStatus.ACTIVE || !needsEjar(kinds)) return;
+  if (!ejarNumber?.trim())
+    throw badRequest('Enter the Ejar electronic contract number — required for spots included with the office or paid extras', undefined, 'EJAR_NUMBER_REQUIRED');
+  if (!attachmentId)
     throw badRequest('Attach the approved Ejar contract copy (PDF) — required for spots included with the office or paid extras', undefined, 'EJAR_REQUIRED');
 }
 
 export async function nextContractNumber(tx: Tx, year: number) {
-  const { contractNumberPrefix } = await getSettings();
+  const { contractNumberPrefix } = await getSettings(tx);
   const prefix = `${contractNumberPrefix}-${year}-`;
   const last = await tx.contract.findFirst({ where: { number: { startsWith: prefix } }, orderBy: { number: 'desc' }, select: { number: true } });
   const n = last ? parseInt(last.number.slice(prefix.length), 10) + 1 : 1;
@@ -107,7 +114,7 @@ export async function assertSpotsFree(tx: Tx, spotIds: string[], start: Date, en
 }
 
 async function buildLines(tx: Tx, spots: z.infer<typeof ContractSpotInput>[], allocations: z.infer<typeof AllocationInput>[], increase = 0) {
-  const settings = await getSettings();
+  const settings = await getSettings(tx);
   const ids = [...new Set(spots.map((s) => s.spotId))];
   if (ids.length !== spots.length) throw badRequest('Duplicate spot in contract');
   const dbSpots = await tx.spot.findMany({ where: { id: { in: ids } } });
@@ -153,17 +160,17 @@ export async function createContract(input: ContractInputT, user: AuthUser) {
     const lines = await buildLines(tx, input.spots, input.allocations);
     await assertMinimum(tx, input.tenantId, lines.count, input.allowBelowMinimum, user);
     await assertSpotsFree(tx, lines.spotLines.map((l) => l.spotId), start, end);
-    requireEjar(input.status, [...lines.spotLines, ...lines.allocLines].map((l) => l.kind), input.ejarAttachmentId);
+    requireEjar(input.status, [...lines.spotLines, ...lines.allocLines].map((l) => l.kind), input.ejarAttachmentId, input.ejarNumber);
     const contract = await tx.contract.create({
       data: {
         number: await nextContractNumber(tx, start.getUTCFullYear()),
-        tenantId: input.tenantId, startDate: start, endDate: end, status: input.status,
+        tenantId: input.tenantId, startDate: start, endDate: end, status: input.status, ejarNumber: input.ejarNumber?.trim() || null,
         annualAmount: input.annualAmount ?? lines.total, notes: input.notes,
         spots: { create: lines.spotLines }, allocations: { create: lines.allocLines },
       },
     });
     if (input.ejarAttachmentId) await linkEjar(tx, contract.id, input.ejarAttachmentId, user);
-    await audit(user.id, 'CREATE', 'Contract', contract.id, { number: contract.number, spots: lines.spotLines.length });
+    await audit(user.id, 'CREATE', 'Contract', contract.id, { number: contract.number, spots: lines.spotLines.length }, tx);
     return contract;
   }, TX);
 }
@@ -182,18 +189,18 @@ export async function renewContract(id: string, input: z.infer<typeof RenewInput
     const lines = await buildLines(tx, spots, allocations, input.priceIncreasePercent ?? 0);
     await assertMinimum(tx, old.tenantId, lines.count, input.allowBelowMinimum, user);
     await assertSpotsFree(tx, lines.spotLines.map((l) => l.spotId), start, end, [old.id]);
-    requireEjar(ContractStatus.ACTIVE, [...lines.spotLines, ...lines.allocLines].map((l) => l.kind), input.ejarAttachmentId);
+    requireEjar(ContractStatus.ACTIVE, [...lines.spotLines, ...lines.allocLines].map((l) => l.kind), input.ejarAttachmentId, input.ejarNumber);
     const created = await tx.contract.create({
       data: {
         number: await nextContractNumber(tx, start.getUTCFullYear()),
         tenantId: old.tenantId, startDate: start, endDate: end, status: ContractStatus.ACTIVE,
-        annualAmount: input.annualAmount ?? lines.total, notes: input.notes ?? old.notes, renewedFromId: old.id,
+        annualAmount: input.annualAmount ?? lines.total, notes: input.notes ?? old.notes, renewedFromId: old.id, ejarNumber: input.ejarNumber?.trim() || null,
         spots: { create: lines.spotLines }, allocations: { create: lines.allocLines },
       },
     });
     if (input.ejarAttachmentId) await linkEjar(tx, created.id, input.ejarAttachmentId, user);
     await tx.contract.update({ where: { id: old.id }, data: { status: ContractStatus.RENEWED } });
-    await audit(user.id, 'RENEW', 'Contract', old.id, { from: old.number, to: created.number });
+    await audit(user.id, 'RENEW', 'Contract', old.id, { from: old.number, to: created.number }, tx);
     return created;
   }, TX);
 }
@@ -218,6 +225,7 @@ export async function updateContract(id: string, input: Partial<ContractInputT> 
     const editable = ([ContractStatus.ACTIVE, ContractStatus.DRAFT] as ContractStatus[]).includes(c.status);
     const data: Prisma.ContractUpdateInput = {};
     if (input.notes !== undefined) data.notes = input.notes;
+    if (input.ejarNumber !== undefined) data.ejarNumber = input.ejarNumber?.trim() || null;
     if (input.needsReview !== undefined) data.needsReview = input.needsReview;
     if (input.status && c.status === ContractStatus.DRAFT) data.status = input.status;
     const start = input.startDate ? toDateOnly(input.startDate) : c.startDate;
@@ -237,7 +245,10 @@ export async function updateContract(id: string, input: Partial<ContractInputT> 
       await assertMinimum(tx, c.tenantId, lines.count, input.allowBelowMinimum ?? false, user);
       await assertSpotsFree(tx, lines.spotLines.map((l) => l.spotId), start, end, [id]);
       const hasEjar = (await tx.contractAttachment.count({ where: { contractId: id, kind: AttachmentKind.EJAR } })) > 0;
-      if (!hasEjar) requireEjar(input.status ?? c.status, [...lines.spotLines, ...lines.allocLines].map((l) => l.kind), input.ejarAttachmentId);
+      requireEjar(
+        input.status ?? c.status, [...lines.spotLines, ...lines.allocLines].map((l) => l.kind),
+        hasEjar ? 'existing' : input.ejarAttachmentId, input.ejarNumber !== undefined ? input.ejarNumber : c.ejarNumber ?? (hasEjar ? 'existing' : null),
+      );
       await tx.contractSpot.deleteMany({ where: { contractId: id } });
       await tx.contractAllocation.deleteMany({ where: { contractId: id } });
       data.spots = { create: lines.spotLines };
@@ -246,7 +257,7 @@ export async function updateContract(id: string, input: Partial<ContractInputT> 
     } else if (input.annualAmount !== undefined) data.annualAmount = input.annualAmount;
     const updated = await tx.contract.update({ where: { id }, data });
     if (input.ejarAttachmentId) await linkEjar(tx, id, input.ejarAttachmentId, user);
-    await audit(user.id, 'UPDATE', 'Contract', id, input);
+    await audit(user.id, 'UPDATE', 'Contract', id, input, tx);
     return updated;
   }, TX);
 }
@@ -269,7 +280,7 @@ export async function archiveContracts(input: z.infer<typeof ArchiveInput>, user
         },
       });
     }
-    await audit(user.id, 'ARCHIVE', 'Contract', null, { ids: list.map((c) => c.id), numbers: list.map((c) => c.number), reason: input.reason });
+    await audit(user.id, 'ARCHIVE', 'Contract', null, { ids: list.map((c) => c.id), numbers: list.map((c) => c.number), reason: input.reason }, tx);
     return { archived: list.length };
   }, TX);
 }

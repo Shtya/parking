@@ -60,6 +60,8 @@ export interface Floor {
   kind: 'INDOOR' | 'OUTDOOR';
   svgPath: string | null;
   viewBox: [number, number, number, number] | null;
+  /** null / "svg" = generated from DWG (inlined) · "image" = uploaded from the app */
+  planKind?: string | null;
   officialCapacity: number | null;
   sourceFile: string | null;
   notes: string | null;
@@ -163,6 +165,8 @@ export interface Contract {
   annualAmount: string | null;
   currency: string;
   needsReview: boolean;
+  /** رقم العقد الإلكتروني في منصة إيجار */
+  ejarNumber?: string | null;
   notes: string | null;
   terminatedAt: string | null;
   terminationReason: string | null;

@@ -270,6 +270,7 @@ html.theme-anim * {
 }
 
 /* level colour helper: set --lv on any element via data-level */
+[data-level] { --lv: #5b6b7d; } /* floors added from the app (no dedicated colour yet) */
 [data-level='B2'] { --lv: var(--lv-B2); }
 [data-level='B1'] { --lv: var(--lv-B1); }
 [data-level='GF'] { --lv: var(--lv-GF); }
@@ -386,6 +387,14 @@ html.theme-anim * {
 
 @media print {
   @page { size: A4; margin: 14mm 14mm 16mm; }
+  /* PDF documents: the page margins come from @page only — drop every screen-only size, padding and background
+     (otherwise the sheet is 297mm tall + margins → an extra page, and the side padding squeezes the tables) */
+  .print-doc { min-height: 0 !important; padding: 0 !important; background: #fff !important; }
+  .print-doc > article { min-height: 0 !important; max-width: none !important; width: auto !important; padding: 0 !important; margin: 0 !important; box-shadow: none !important; display: block !important; }
+  .print-doc .doc-table td .font-sign, .print-doc .doc-table td b { white-space: nowrap; }
+  .print-doc .doc-table thead { display: table-header-group; }
+  .print-doc .doc-table tr { break-inside: avoid; }
   .no-print { display: none !important; }
+  html, body { background: #fff !important; }
   body { background: #fff; color: #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

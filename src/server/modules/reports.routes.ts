@@ -185,6 +185,7 @@ async function contractRows(f: ContractFiltersT) {
             {
               OR: [
                 { number: { contains: f.q, mode: 'insensitive' } },
+                { ejarNumber: { contains: f.q, mode: 'insensitive' } },
                 { tenant: { nameAr: { contains: f.q, mode: 'insensitive' } } },
                 { tenant: { nameEn: { contains: f.q, mode: 'insensitive' } } },
                 { tenant: { code: { contains: f.q, mode: 'insensitive' } } },
@@ -210,7 +211,7 @@ async function contractRows(f: ContractFiltersT) {
     c.spots.forEach((s) => (kinds[s.kind] += 1));
     c.allocations.forEach((a) => (kinds[a.kind] += a.quantity));
     return {
-      id: c.id, number: c.number, tenantId: c.tenantId, tenant: name(f.lang, c.tenant), tenantCode: c.tenant.code, units: c.tenant.officeUnits,
+      id: c.id, number: c.number, ejarNumber: c.ejarNumber, tenantId: c.tenantId, tenant: name(f.lang, c.tenant), tenantCode: c.tenant.code, units: c.tenant.officeUnits,
       status: c.status, start: isoDate(c.startDate), end: isoDate(c.endDate), daysLeft: daysBetween(now, c.endDate),
       count: c.spots.length + c.allocations.reduce((a, x) => a + x.quantity, 0),
       included: kinds.INCLUDED, paid: kinds.PAID, free: kinds.FREE,
@@ -323,7 +324,7 @@ const SPOT_COLS: Col[] = [
   { key: 'designationReason', ar: 'السبب / الملاحظة', en: 'Reason / note', width: 28 },
 ];
 const CONTRACT_COLS: Col[] = [
-  { key: 'number', ar: 'رقم العقد', en: 'Contract', width: 16 }, { key: 'tenant', ar: 'المستأجر', en: 'Tenant', width: 36 }, { key: 'units', ar: 'الوحدات', en: 'Units', width: 18 },
+  { key: 'number', ar: 'رقم العقد', en: 'Contract', width: 16 }, { key: 'ejarNumber', ar: 'رقم عقد إيجار', en: 'Ejar contract no.', width: 18 }, { key: 'tenant', ar: 'المستأجر', en: 'Tenant', width: 36 }, { key: 'units', ar: 'الوحدات', en: 'Units', width: 18 },
   { key: 'statusText', ar: 'الحالة', en: 'Status', width: 12 }, { key: 'start', ar: 'البداية', en: 'Start', width: 12 }, { key: 'end', ar: 'الانتهاء', en: 'End', width: 12 },
   { key: 'daysLeft', ar: 'الأيام المتبقية', en: 'Days left', width: 12 }, { key: 'count', ar: 'عدد الأماكن', en: 'Spots', width: 10 },
   { key: 'included', ar: 'مع الوحدة', en: 'With unit', width: 10 }, { key: 'paid', ar: 'مدفوع', en: 'Paid', width: 10 }, { key: 'free', ar: 'غير مدفوع', en: 'Free', width: 10 },

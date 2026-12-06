@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTheme } from 'next-themes';
 import { AnimatePresence, motion } from 'motion/react';
-import { Bell, ClipboardCheck, FileSpreadsheet, FileText, Languages, LayoutDashboard, LogOut, Map as MapIcon, Menu, Monitor, Moon, Settings, Sun, Upload, Users, X } from 'lucide-react';
+import { LayoutGrid, Bell, ClipboardCheck, FileSpreadsheet, FileText, Languages, LayoutDashboard, LogOut, Map as MapIcon, Menu, Monitor, Moon, Settings, Sun, Upload, Users, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { fmtDateTime, fmtNumber } from '@/lib/format';
 import { D, EASE_OUT, SPRING } from '@/lib/motion';
@@ -331,6 +331,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             <ParkingMark className="size-8 text-[18px]" />
           </Link>
           <div className="flex-1" />
+          {/* back to the building platform (all departments) */}
+          <Link href="/portal" className="inline-flex h-9 items-center gap-1.5 rounded-input px-2.5 text-[13px] font-semibold text-muted transition-colors duration-[180ms] hover:bg-sunken/70 hover:text-fg" title={t.portal.allDepartments}>
+            <LayoutGrid className="size-4" aria-hidden />
+            <span className="hidden sm:inline">{t.portal.allDepartments}</span>
+            <span className="sr-only sm:hidden">{t.portal.allDepartments}</span>
+          </Link>
           <LocaleToggle />
           <ThemeToggle />
           <BellMenu />

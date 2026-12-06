@@ -12,7 +12,7 @@ const en = {
     noData: 'Nothing here yet', error: 'Something went wrong', saved: 'Saved', days: 'days', day: 'day', spots: 'spots', spot: 'spot', total: 'Total', notes: 'Notes',
     language: 'العربية', theme: 'Theme', light: 'Light', dark: 'Dark', system: 'System', logout: 'Sign out', profile: 'Profile', optional: 'optional', required: 'Required',
     from: 'From', to: 'To', status: 'Status', type: 'Type', name: 'Name', email: 'Email', phone: 'Phone', date: 'Date', amount: 'Amount', currency: 'SAR', perYear: '/ year',
-    page: 'Page', of: 'of', next: 'Next', previous: 'Previous', open: 'Open', select: 'Select', clear: 'Clear', yesDelete: 'Yes, delete', reason: 'Reason',
+    noPermission: 'You do not have permission for this page.', noPermissionHint: 'Ask the system administrator to grant you this permission.', page: 'Page', of: 'of', next: 'Next', previous: 'Previous', open: 'Open', select: 'Select', clear: 'Clear', yesDelete: 'Yes, delete', reason: 'Reason',
   },
   status: { AVAILABLE: 'Available', RENTED: 'Rented', RENTED_UNIT: 'Rented with unit', RENTED_PAID: 'Rented (paid)', RENTED_FREE: 'Extra (free)', EXPIRING: 'Expiring soon', EXPIRED: 'Expired', INACTIVE: 'Out of service', ACCESSIBLE: 'Accessible parking', CIVIL_DEFENSE: 'Civil defense vehicles' },
   contractStatus: { DRAFT: 'Draft', ACTIVE: 'Active', RENEWED: 'Renewed', EXPIRED: 'Expired', TERMINATED: 'Cancelled' },
@@ -73,6 +73,7 @@ const en = {
     minSpots: 'Minimum spots per office', ownerEmails: 'Extra owner emails (comma separated)', prefix: 'Contract number prefix', rules: 'Reminder rules', daysBefore: 'Days before end', channels: 'Channels',
     notifyOwner: 'Owner', notifyTenant: 'Tenant', addRule: 'Add rule', users: 'Users', addUser: 'Add user', password: 'Password', newPassword: 'New password', currentPassword: 'Current password',
     myProfile: 'My profile', role: 'Role', active: 'Active', lastLogin: 'Last login', changePassword: 'Change password', apiDocs: 'API documentation',
+    editUser: 'Edit user', deleteUser: 'Delete user', deleteUserConfirm: 'Delete {name}? They will no longer be able to sign in. Their past actions stay in the audit log.', userDeleted: 'User deleted', phone: 'Mobile', receiveReminders: 'Receives reminder notifications',
   },
   perm: {
     'contracts.create': 'Create contracts', 'contracts.update': 'Edit contracts', 'contracts.renew': 'Renew contracts', 'contracts.terminate': 'Cancel contracts', 'contracts.delete': 'Delete (archive) contracts',
@@ -101,7 +102,7 @@ const en = {
   ejar: {
     title: 'Ejar contract copy', required: 'Attach the approved Ejar contract copy (PDF)', hint: 'Required when the contract has spots included with the office or paid extras. PDF only, up to 4 MB.',
     upload: 'Upload PDF', replace: 'Replace file', uploading: 'Uploading…', uploaded: 'File attached', missing: 'Ejar copy missing', locked: 'Attachment on file — you do not have permission to open it',
-    open: 'Open', download: 'Download', notPdf: 'Only PDF files are accepted', tooLarge: 'The file is larger than 4 MB', missingBadge: 'No Ejar copy', missingRow: 'active contracts have no Ejar copy attached', attachments: 'Attachments', older: 'Previous copy',
+    open: 'Open', download: 'Download', notPdf: 'Only PDF files are accepted', tooLarge: 'The file is larger than 4 MB', number: 'Ejar electronic contract no.', numberPh: 'e.g. 10425874963', numberRequired: 'Enter the Ejar electronic contract number', missingBadge: 'No Ejar copy', missingRow: 'active contracts have no Ejar copy attached', attachments: 'Attachments', older: 'Previous copy',
   },
   archive: {
     deleteTenant: 'Delete tenant', deleteTenants: 'Delete selected tenants', deleteContracts: 'Delete selected contracts', deleteContract: 'Delete contract',
@@ -126,6 +127,33 @@ const en = {
     hint: 'Pre-fills the role and permissions. You can still change any permission afterwards.',
   },
   groups: { finance: 'Financial data & attachments' },
+  planEditor: {
+    number: 'Spot number', bigger: 'Make spot bigger', smaller: 'Make spot smaller', rename: 'Change number', renamed: 'Spot number changed', deleteSpot: 'Delete spot', deleteConfirm: 'Delete spot {n}? This cannot be undone.', deleted: 'Spot deleted',
+    addSpot: 'Add spot', addSpotHint: 'Type the new number, then click on the plan to place it.', added: 'Spot added — click on the plan to place it',
+    addRange: 'Add numbers', from: 'From', to: 'To', prefix: 'Prefix (optional)', rangeDone: '{n} spots added — pick each one under "Spots not on the drawing" and click on the plan',
+    changePlan: 'Change plan', addFloor: 'Add floor / garage', newFloorTitle: 'New floor / garage', replaceTitle: 'Change plan — {name}',
+    code: 'Short code', codeHint: 'Letters or digits, e.g. B3 or P2', nameAr: 'Name (Arabic)', nameEn: 'Name (English)', position: 'Position',
+    BASEMENT: 'Basement (below ground)', UPPER: 'Upper floor', OUTDOOR: 'Outside the building', capacity: 'Official capacity',
+    file: 'Plan file', fileHint: 'PNG, JPG, WebP or SVG up to 4 MB — export it from AutoCAD (File → Export / Plot to PNG). DWG files are converted by the developers.',
+    choose: 'Choose file', size: 'Size', keepSpots: 'Keep current spot positions (same drawing, only re-exported)', resetNote: 'Spot positions belong to the old plan — the spots move to "Spots not on the drawing" so you can place them on the new one.',
+    create: 'Create and open editor', upload: 'Upload plan', saved: 'Plan saved', noPlan: 'This floor has no plan yet.', uploadFirst: 'Upload its plan to place the spots on it.',
+    badFile: 'Choose a PNG, JPG, WebP or SVG image', tooLarge: 'The file is larger than 4 MB',
+  },
+  portal: {
+    platform: 'Building Management Platform', building: 'ZBC Commercial Building', city: 'Riyadh',
+    tagline: 'Every department of the building, on one platform — starting with parking management.',
+    signInTitle: 'Sign in', signInSub: 'Use your work email to enter the platform.',
+    welcome: 'Welcome, {name}', choose: 'Choose a department', open: 'Open', soon: 'Coming soon', live: 'Live now',
+    soonToast: 'This department is being prepared and will be available soon.', allDepartments: 'All departments',
+    occupancy: 'occupancy', activeContracts: 'active contracts', today: 'Today',
+    depts: {
+      parking: { title: 'Parking Management', desc: 'Floor maps, tenants, annual contracts, reminders and reports.' },
+      leasing: { title: 'Leasing Management', desc: 'Office units, lease contracts, renewals and collections.' },
+      hr: { title: 'Human Resources', desc: 'Employees, attendance, leave and building staff records.' },
+      warehouses: { title: 'Warehouses', desc: 'Stock, materials, issuing and inventory counts.' },
+      maintenance: { title: 'Maintenance', desc: 'Work orders, preventive maintenance and contractors.' },
+    },
+  },
 };
 
 export type Dict = typeof en;
@@ -140,7 +168,7 @@ const ar: Dict = {
     noData: 'لا توجد بيانات بعد', error: 'حدث خطأ ما', saved: 'تم الحفظ', days: 'يوم', day: 'يوم', spots: 'أماكن', spot: 'مكان', total: 'الإجمالي', notes: 'ملاحظات',
     language: 'English', theme: 'المظهر', light: 'فاتح', dark: 'داكن', system: 'تلقائي', logout: 'تسجيل الخروج', profile: 'الملف الشخصي', optional: 'اختياري', required: 'مطلوب',
     from: 'من', to: 'إلى', status: 'الحالة', type: 'النوع', name: 'الاسم', email: 'البريد الإلكتروني', phone: 'الجوال', date: 'التاريخ', amount: 'المبلغ', currency: 'ر.س', perYear: '/ سنوياً',
-    page: 'صفحة', of: 'من', next: 'التالي', previous: 'السابق', open: 'فتح', select: 'اختيار', clear: 'مسح', yesDelete: 'نعم، احذف', reason: 'السبب',
+    noPermission: 'ليس لديك صلاحية لهذه الصفحة.', noPermissionHint: 'اطلب من مدير النظام منحك هذه الصلاحية.', page: 'صفحة', of: 'من', next: 'التالي', previous: 'السابق', open: 'فتح', select: 'اختيار', clear: 'مسح', yesDelete: 'نعم، احذف', reason: 'السبب',
   },
   status: { AVAILABLE: 'متاح', RENTED: 'مؤجّر', RENTED_UNIT: 'مؤجّر مع الوحدة', RENTED_PAID: 'مؤجّر مدفوع', RENTED_FREE: 'إضافي غير مدفوع', EXPIRING: 'قارب على الانتهاء', EXPIRED: 'منتهي', INACTIVE: 'خارج الخدمة', ACCESSIBLE: 'مواقف ذوي الاحتياجات', CIVIL_DEFENSE: 'مواقف آليات الدفاع المدني' },
   contractStatus: { DRAFT: 'مسودة', ACTIVE: 'ساري', RENEWED: 'مُجدَّد', EXPIRED: 'منتهي', TERMINATED: 'ملغي' },
@@ -201,6 +229,7 @@ const ar: Dict = {
     minSpots: 'الحد الأدنى للأماكن لكل مكتب', ownerEmails: 'إيميلات إضافية للمالك (مفصولة بفواصل)', prefix: 'بادئة رقم العقد', rules: 'قواعد التذكير', daysBefore: 'قبل الانتهاء بـ (يوم)', channels: 'القنوات',
     notifyOwner: 'المالك', notifyTenant: 'المستأجر', addRule: 'إضافة قاعدة', users: 'المستخدمون', addUser: 'إضافة مستخدم', password: 'كلمة المرور', newPassword: 'كلمة المرور الجديدة', currentPassword: 'كلمة المرور الحالية',
     myProfile: 'ملفي الشخصي', role: 'الصلاحية', active: 'نشط', lastLogin: 'آخر دخول', changePassword: 'تغيير كلمة المرور', apiDocs: 'توثيق الـ API',
+    editUser: 'تعديل المستخدم', deleteUser: 'حذف المستخدم', deleteUserConfirm: 'حذف {name}؟ لن يتمكن من تسجيل الدخول بعد الآن، وتبقى عملياته السابقة في سجل التدقيق.', userDeleted: 'تم حذف المستخدم', phone: 'الجوال', receiveReminders: 'يستلم إشعارات التذكير',
   },
   perm: {
     'contracts.create': 'إنشاء العقود', 'contracts.update': 'تعديل العقود', 'contracts.renew': 'تجديد العقود', 'contracts.terminate': 'إلغاء العقود', 'contracts.delete': 'حذف (أرشفة) العقود',
@@ -229,7 +258,7 @@ const ar: Dict = {
   ejar: {
     title: 'نسخة عقد إيجار', required: 'إرفاق النسخة المعتمدة لعقد منصة إيجار (PDF)', hint: 'إلزامي عند وجود أماكن ضمن عقد المكتب أو إضافي مدفوع. ملف PDF فقط بحد أقصى 4 ميجابايت.',
     upload: 'رفع ملف PDF', replace: 'استبدال الملف', uploading: 'جارٍ الرفع…', uploaded: 'تم إرفاق الملف', missing: 'لا توجد نسخة عقد إيجار', locked: 'يوجد مرفق — ليس لديك صلاحية فتحه',
-    open: 'فتح', download: 'تحميل', notPdf: 'يُقبل ملف PDF فقط', tooLarge: 'حجم الملف أكبر من 4 ميجابايت', missingBadge: 'بدون عقد إيجار', missingRow: 'عقود سارية بدون نسخة عقد إيجار مرفقة', attachments: 'المرفقات', older: 'نسخة سابقة',
+    open: 'فتح', download: 'تحميل', notPdf: 'يُقبل ملف PDF فقط', tooLarge: 'حجم الملف أكبر من 4 ميجابايت', number: 'رقم العقد الإلكتروني (منصة إيجار)', numberPh: 'مثال: 10425874963', numberRequired: 'اكتب رقم العقد الإلكتروني في منصة إيجار', missingBadge: 'بدون عقد إيجار', missingRow: 'عقود سارية بدون نسخة عقد إيجار مرفقة', attachments: 'المرفقات', older: 'نسخة سابقة',
   },
   archive: {
     deleteTenant: 'حذف المستأجر', deleteTenants: 'حذف المستأجرين المحددين', deleteContracts: 'حذف العقود المحددة', deleteContract: 'حذف العقد',
@@ -254,6 +283,33 @@ const ar: Dict = {
     hint: 'يملأ الصلاحية والصلاحيات تلقائياً، ويمكنك تعديل أي صلاحية بعد ذلك.',
   },
   groups: { finance: 'البيانات المالية والمرفقات' },
+  planEditor: {
+    number: 'رقم المكان', bigger: 'تكبير المكان', smaller: 'تصغير المكان', rename: 'تغيير الرقم', renamed: 'تم تغيير رقم المكان', deleteSpot: 'حذف المكان', deleteConfirm: 'حذف المكان {n}؟ لا يمكن التراجع.', deleted: 'تم حذف المكان',
+    addSpot: 'إضافة مكان', addSpotHint: 'اكتب الرقم الجديد ثم اضغط على المخطط لوضعه.', added: 'تمت إضافة المكان — اضغط على المخطط لوضعه',
+    addRange: 'إضافة أرقام', from: 'من', to: 'إلى', prefix: 'بادئة (اختياري)', rangeDone: 'تمت إضافة {n} مكان — اختر كل مكان من «أماكن غير موجودة على المخطط» واضغط على المخطط',
+    changePlan: 'تغيير المخطط', addFloor: 'إضافة دور / جراج', newFloorTitle: 'دور / جراج جديد', replaceTitle: 'تغيير المخطط — {name}',
+    code: 'الرمز المختصر', codeHint: 'حروف أو أرقام، مثل B3 أو P2', nameAr: 'الاسم (عربي)', nameEn: 'الاسم (إنجليزي)', position: 'الموقع',
+    BASEMENT: 'بدروم (تحت الأرض)', UPPER: 'دور علوي', OUTDOOR: 'خارج المبنى', capacity: 'السعة الرسمية',
+    file: 'ملف المخطط', fileHint: 'صورة PNG أو JPG أو WebP أو SVG حتى 4 ميجابايت — صدّرها من AutoCAD (Export / Plot إلى PNG). ملفات DWG يحوّلها فريق التطوير.',
+    choose: 'اختيار ملف', size: 'المقاس', keepSpots: 'الاحتفاظ بمواضع الأماكن الحالية (نفس المخطط بعد إعادة التصدير)', resetNote: 'مواضع الأماكن تخص المخطط القديم — ستنتقل الأماكن إلى «أماكن غير موجودة على المخطط» لتضعها على المخطط الجديد.',
+    create: 'إنشاء وفتح المحرر', upload: 'رفع المخطط', saved: 'تم حفظ المخطط', noPlan: 'لا يوجد مخطط لهذا الدور بعد.', uploadFirst: 'ارفع المخطط لتضع الأماكن عليه.',
+    badFile: 'اختر صورة PNG أو JPG أو WebP أو SVG', tooLarge: 'حجم الملف أكبر من 4 ميجابايت',
+  },
+  portal: {
+    platform: 'منصة إدارة المبنى', building: 'مبنى ZBC التجاري', city: 'الرياض',
+    tagline: 'كل إدارات المبنى في منصة واحدة — بدءاً بإدارة المواقف.',
+    signInTitle: 'تسجيل الدخول', signInSub: 'استخدم بريد العمل للدخول إلى المنصة.',
+    welcome: 'مرحباً، {name}', choose: 'اختر الإدارة', open: 'دخول', soon: 'قريباً', live: 'متاحة الآن',
+    soonToast: 'هذه الإدارة قيد التجهيز وستتوفر قريباً.', allDepartments: 'كل الإدارات',
+    occupancy: 'نسبة الإشغال', activeContracts: 'عقد ساري', today: 'اليوم',
+    depts: {
+      parking: { title: 'إدارة المواقف', desc: 'خرائط الأدوار، المستأجرون، العقود السنوية، التذكيرات والتقارير.' },
+      leasing: { title: 'إدارة التأجير', desc: 'الوحدات المكتبية، عقود الإيجار، التجديدات والتحصيل.' },
+      hr: { title: 'إدارة الموارد البشرية', desc: 'الموظفون، الحضور، الإجازات وسجلات العاملين في المبنى.' },
+      warehouses: { title: 'إدارة المستودعات', desc: 'المخزون، المواد، الصرف والجرد.' },
+      maintenance: { title: 'إدارة الصيانة', desc: 'أوامر العمل، الصيانة الوقائية والمقاولون.' },
+    },
+  },
 };
 
 export const dictionaries: Record<Locale, Dict> = { ar, en };

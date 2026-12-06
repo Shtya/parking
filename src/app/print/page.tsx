@@ -24,7 +24,7 @@ function PrintReport() {
   const type = raw === 'expiring' ? 'contracts' : raw === 'occupancy' ? 'spots' : (raw as 'spots' | 'contracts' | 'tenants');
   const params: Record<string, string> = { lang };
   sp.forEach((v, k) => {
-    if (!['type', 'lang', 'page', 'pageSize'].includes(k)) params[k] = v;
+    if (!['type', 'lang', 'page', 'pageSize', 'noprint'].includes(k)) params[k] = v;
   });
   if (raw === 'expiring') params.expiringWithinDays = '60';
   if (raw === 'contracts' && !params.status) params.status = 'ACTIVE';
@@ -33,7 +33,7 @@ function PrintReport() {
 
   const title = type === 'spots' ? t.report.spotsReport : type === 'tenants' ? t.report.tenantsReport : raw === 'expiring' ? t.reports.expiring : t.report.contractsReport;
   const filterNote = Object.entries(params)
-    .filter(([k]) => !['lang', 'sort', 'dir', 'flag'].includes(k))
+    .filter(([k]) => !['lang', 'sort', 'dir', 'flag', 'noprint', 'finance'].includes(k))
     .map(([k, v]) => `${k}: ${v}`)
     .join(' · ');
 

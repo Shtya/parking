@@ -15,13 +15,13 @@ describe('reminders', () => {
     const res = await request(app)
       .post('/api/contracts')
       .set(auth)
-      .send({ tenantId: ctx.tenant.id, startDate: isoIn(-360), endDate: isoIn(5), spots: [{ spotId: ctx.spots[0].id }, { spotId: ctx.spots[1].id }], ejarAttachmentId: await uploadEjar(auth) });
+      .send({ tenantId: ctx.tenant.id, startDate: isoIn(-360), endDate: isoIn(5), spots: [{ spotId: ctx.spots[0].id }, { spotId: ctx.spots[1].id }], ejarNumber: '10425874963', ejarAttachmentId: await uploadEjar(auth) });
     expect(res.status).toBe(201);
     // already overdue → the job should expire it
     const overdue = await request(app)
       .post('/api/contracts')
       .set(auth)
-      .send({ tenantId: ctx.tenant.id, startDate: isoIn(-400), endDate: isoIn(-2), spots: [{ spotId: ctx.spots[2].id }, { spotId: ctx.spots[3].id }], ejarAttachmentId: await uploadEjar(auth) });
+      .send({ tenantId: ctx.tenant.id, startDate: isoIn(-400), endDate: isoIn(-2), spots: [{ spotId: ctx.spots[2].id }, { spotId: ctx.spots[3].id }], ejarNumber: '10425874963', ejarAttachmentId: await uploadEjar(auth) });
     expect(overdue.status).toBe(201);
   });
 

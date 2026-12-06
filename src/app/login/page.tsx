@@ -7,10 +7,14 @@ import { motion, useReducedMotion } from 'motion/react';
 import { Languages, Lock, Mail } from 'lucide-react';
 import { api, ApiError } from '@/lib/api';
 import { D, EASE_OUT } from '@/lib/motion';
-import { Button, Field, Input } from '@/components/ui';
-import { ParkingMark } from '@/components/app-shell';
+import { Button, Field, Input, cn } from '@/components/ui';
+import { BuildingBackdrop, BuildingMark } from '@/components/building-hero';
+import { DEPARTMENTS } from '@/components/departments';
 import { useI18n } from '@/components/providers';
 import type { User } from '@/lib/types';
+
+/** Where to go after signing in: the page the user asked for, otherwise the departments portal. */
+const target = (next: string | null) => (next && next.startsWith('/') && !next.startsWith('/login') ? next : '/portal');
 
 function LoginForm() {
   const { t, locale, setLocale } = useI18n();
@@ -25,7 +29,7 @@ function LoginForm() {
       .then((user) => {
         if (cancelled) return;
         qc.setQueryData(['me'], user);
-        router.replace(next && next.startsWith('/') && !next.startsWith('/login') ? next : '/');
+        router.replace(target(next));
       })
       .catch(() => undefined);
     return () => {
@@ -45,8 +49,7 @@ function LoginForm() {
       const res = await api<{ user: User }>('/auth/login', { method: 'POST', body: { email, password } });
       qc.setQueryData(['me'], res.user);
       if (res.user.locale !== locale && (res.user.locale === 'ar' || res.user.locale === 'en')) setLocale(res.user.locale);
-      const next = params.get('next');
-      router.replace(next && next.startsWith('/') ? next : '/');
+      router.replace(target(params.get('next')));
     } catch (err) {
       setError(err instanceof ApiError && err.status === 401 ? t.login.invalid : (err as Error).message);
       setLoading(false);
@@ -54,7 +57,7 @@ function LoginForm() {
   };
 
   return (
-    <form onSubmit={submit} className="space-y-5" noValidate={false}>
+    <form onSubmit={submit} className="space-y-4">
       <Field label={t.login.email}>
         <Input type="email" icon={<Mail />} autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="h-12" dir="ltr" aria-invalid={!!error} />
       </Field>
@@ -73,102 +76,84 @@ function LoginForm() {
   );
 }
 
-/** The real B1 drawing, swept once by a pair of headlights. */
-function PlanHero() {
-  const { t, dir } = useI18n();
-  const reduce = useReducedMotion();
-  const [svg, setSvg] = useState<string | null>(null);
-  const [sweep, setSweep] = useState(false);
-  useEffect(() => {
-    fetch('/floors/B1.svg')
-      .then((r) => r.text())
-      .then(setSvg)
-      .catch(() => undefined);
-    try {
-      if (!sessionStorage.getItem('pms_intro')) {
-        setSweep(true);
-        sessionStorage.setItem('pms_intro', '1');
-      }
-    } catch {
-      /* storage blocked — skip the intro */
-    }
-  }, []);
-  const words = t.login.hero.split(' ');
-  const from = dir === 'rtl' ? '130%' : '-60%';
-  const to = dir === 'rtl' ? '-60%' : '130%';
-  return (
-    <div
-      className="relative hidden overflow-hidden bg-[#0e1114] text-[#e7e9ea] lg:flex lg:flex-col"
-      style={{ ['--plan-wall' as string]: '#c9d0d6', ['--plan-park' as string]: '#4d555c', ['--plan-misc' as string]: '#262c31' }}
-    >
-      {svg && (
-        <motion.div
-          className="absolute inset-[-8%] [&>svg]:h-full [&>svg]:w-full"
-          initial={{ opacity: 0, scale: 1.04 }}
-          animate={{ opacity: 0.55, scale: 1 }}
-          transition={{ duration: D.cine * 1.5, ease: EASE_OUT }}
-          dangerouslySetInnerHTML={{ __html: svg }}
-          aria-hidden
-        />
-      )}
-      {sweep && !reduce && (
-        <motion.div
-          aria-hidden
-          className="pointer-events-none absolute top-[-20%] h-[140%] w-[55%] mix-blend-screen"
-          style={{ background: 'radial-gradient(ellipse 45% 40% at 50% 50%, rgba(255,236,190,0.30), transparent 70%)', filter: 'blur(8px)' }}
-          initial={{ x: from }}
-          animate={{ x: to }}
-          transition={{ duration: D.cine * 1.3, ease: EASE_OUT, delay: 0.3 }}
-        />
-      )}
-      <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_top,#0e1114_8%,transparent_55%)]" aria-hidden />
-      <div className="relative mt-auto p-12 xl:p-16">
-        <h2 className="max-w-[16ch] text-[clamp(1.75rem,1.3rem+1.4vw,2.5rem)] leading-[1.15] font-extrabold tracking-tight">
-          {words.map((w, i) => (
-            <span key={i} className="inline-block overflow-hidden pb-1 align-bottom">
-              <motion.span
-                className="inline-block"
-                initial={reduce ? false : { y: '105%' }}
-                animate={{ y: 0 }}
-                transition={{ duration: D.std + 0.2, ease: EASE_OUT, delay: 0.5 + i * D.stagger }}
-              >
-                {w}
-                {i < words.length - 1 ? ' ' : ''}
-              </motion.span>
-            </span>
-          ))}
-        </h2>
-        <motion.p initial={reduce ? false : { opacity: 0 }} animate={{ opacity: 0.7 }} transition={{ delay: 1.1, duration: D.std }} className="mt-4 max-w-[46ch] text-[15px]">
-          {t.login.heroSub}
-        </motion.p>
-      </div>
-    </div>
-  );
-}
-
 export default function LoginPage() {
   const { t, locale, setLocale } = useI18n();
+  const reduce = useReducedMotion();
+  const rise = (delay: number) => (reduce ? {} : { initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: { duration: D.std + 0.25, ease: EASE_OUT, delay } });
+  const words = t.portal.building.split(' ');
+
   return (
-    <main className="grid grid-cols-1 min-h-dvh lg:grid-cols-[1.2fr_1fr]">
-      <PlanHero />
-      <div className="flex flex-col px-6 py-6 sm:px-10">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <ParkingMark />
-            <span className="text-[15px] font-extrabold">{t.appName}</span>
-          </div>
-          <Button variant="ghost" size="sm" onClick={() => setLocale(locale === 'ar' ? 'en' : 'ar')}>
-            <Languages className="size-4" />
-            {t.common.language}
-          </Button>
-        </div>
-        <div className="m-auto w-full max-w-[380px] py-12">
-          <h1 className="text-[24px] leading-tight font-extrabold tracking-tight">{t.login.title}</h1>
-          <p className="mt-2 mb-8 text-[15px] text-muted">{t.login.subtitle}</p>
+    <main className="relative min-h-dvh overflow-hidden text-white">
+      <BuildingBackdrop />
+
+      <header className="relative z-10 flex items-center justify-between gap-4 px-5 pt-5 sm:px-8 sm:pt-7">
+        <motion.div className="flex items-center gap-3" {...rise(0.1)}>
+          <BuildingMark />
+          <span className="leading-tight">
+            <span className="block text-[15px] font-extrabold">{t.portal.platform}</span>
+            <span className="block text-[12px] text-white/70">
+              {t.portal.building} · {t.portal.city}
+            </span>
+          </span>
+        </motion.div>
+        <Button variant="ghost" size="sm" className="text-white hover:bg-white/10" onClick={() => setLocale(locale === 'ar' ? 'en' : 'ar')}>
+          <Languages className="size-4" />
+          {t.common.language}
+        </Button>
+      </header>
+
+      <div className="relative z-10 mx-auto grid min-h-[calc(100dvh-80px)] max-w-[1400px] grid-cols-1 items-end gap-8 px-5 pt-10 pb-6 sm:px-8 lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-14 lg:pb-14">
+        {/* the building, its name and what the platform will hold */}
+        <section className="pb-2 lg:pb-6">
+          <motion.p className="mb-3 inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-[12px] font-bold tracking-wide text-[#ffd58a] ring-1 ring-white/15 backdrop-blur-md" {...rise(0.3)}>
+            <span className="size-1.5 rounded-full bg-[#ffd58a]" />
+            {t.portal.platform}
+          </motion.p>
+          <h1 className="text-[clamp(2.1rem,1.4rem+3.2vw,4.4rem)] leading-[1.05] font-extrabold tracking-tight drop-shadow-[0_2px_24px_rgba(0,0,0,0.35)]">
+            {words.map((w, i) => (
+              <span key={i} className="inline-block overflow-hidden pb-1 align-bottom">
+                <motion.span className="inline-block" initial={reduce ? false : { y: '105%' }} animate={{ y: 0 }} transition={{ duration: D.std + 0.3, ease: EASE_OUT, delay: 0.45 + i * 0.09 }}>
+                  {w}
+                  {i < words.length - 1 ? ' ' : ''}
+                </motion.span>
+              </span>
+            ))}
+          </h1>
+          <motion.p className="mt-4 max-w-[52ch] text-[15px] leading-relaxed text-white/80 sm:text-[17px]" {...rise(0.9)}>
+            {t.portal.tagline}
+          </motion.p>
+          <ul className="mt-6 flex flex-wrap gap-2">
+            {DEPARTMENTS.map((d, i) => (
+              <motion.li
+                key={d.key}
+                {...(reduce ? {} : { initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 }, transition: { duration: D.std, ease: EASE_OUT, delay: 1.1 + i * 0.08 } })}
+                className={cn(
+                  'flex items-center gap-2 rounded-full px-3 py-1.5 text-[12px] font-semibold ring-1 backdrop-blur-md',
+                  d.live ? 'bg-[#ffd58a]/90 text-[#2b1d00] ring-[#ffd58a]' : 'bg-white/8 text-white/75 ring-white/15',
+                )}
+              >
+                <d.icon className="size-3.5" aria-hidden />
+                {t.portal.depts[d.key].title}
+                <span className={cn('rounded-full px-1.5 text-[10px] font-bold', d.live ? 'bg-[#2b1d00]/15' : 'bg-white/10')}>{d.live ? t.portal.live : t.portal.soon}</span>
+              </motion.li>
+            ))}
+          </ul>
+        </section>
+
+        {/* sign-in */}
+        <motion.section
+          aria-labelledby="signin-h"
+          className="rounded-sheet bg-surface/92 p-6 text-fg shadow-[0_30px_80px_-20px_rgba(0,0,0,0.6)] ring-1 ring-white/20 backdrop-blur-xl sm:p-8"
+          {...(reduce ? {} : { initial: { opacity: 0, y: 28, scale: 0.98 }, animate: { opacity: 1, y: 0, scale: 1 }, transition: { duration: D.std + 0.35, ease: EASE_OUT, delay: 0.6 } })}
+        >
+          <h2 id="signin-h" className="text-[22px] leading-tight font-extrabold tracking-tight">
+            {t.portal.signInTitle}
+          </h2>
+          <p className="mt-1.5 mb-6 text-[14px] text-muted">{t.portal.signInSub}</p>
           <Suspense>
             <LoginForm />
           </Suspense>
-        </div>
+        </motion.section>
       </div>
     </main>
   );

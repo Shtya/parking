@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { z } from './zod';
 import { prisma } from './prisma';
 
@@ -27,8 +28,9 @@ export const DEFAULT_SETTINGS: Settings = {
 
 const KEY = 'general';
 
-export async function getSettings(): Promise<Settings> {
-  const row = await prisma.appSetting.findUnique({ where: { key: KEY } });
+/** Pass the transaction client when called inside a transaction (see audit.ts). */
+export async function getSettings(db: Pick<typeof prisma, 'appSetting'> | Prisma.TransactionClient = prisma): Promise<Settings> {
+  const row = await db.appSetting.findUnique({ where: { key: KEY } });
   const stored = (row?.value as Partial<Settings>) ?? {};
   // the shaded category was removed (feedback 26/11): drop its old price if still stored
   const pricing = { ...DEFAULT_SETTINGS.pricing, ...(stored.pricing ?? {}) } as Record<string, number>;

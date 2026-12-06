@@ -44,6 +44,7 @@ function ContractDoc({ id }: { id: string }) {
               [t.report.contractPeriod, `${fmtDate(c.startDate, lang)} – ${fmtDate(c.endDate, lang)}`],
               [t.report.remaining, c.status === 'ACTIVE' ? `${fmtNumber(Math.max(0, c.daysLeft), lang)} ${t.common.days}` : '—'],
               [t.report.spotsHeld, fmtNumber(count, lang)],
+              ...(c.ejarNumber ? ([[t.ejar.number, <span key="e" dir="ltr">{c.ejarNumber}</span>]] as [string, React.ReactNode][]) : []),
             ]}
           />
 

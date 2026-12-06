@@ -8,7 +8,7 @@ import { api, isApprovalPending } from '@/lib/api';
 import { fmtDateTime, fmtNumber, isoToday } from '@/lib/format';
 import type { ImportIssue } from '@/lib/types';
 import { Badge, Button, Card, CardHeader, Checkbox, Field, Input, PageHeader, Select, Stat, Table, Td, Th, cn, DateInput } from '@/components/ui';
-import { useCan, useI18n } from '@/components/providers';
+import { useCan, useI18n, usePerm } from '@/components/providers';
 
 interface Preview {
   id: string;
@@ -32,6 +32,7 @@ const SEV_TONE = { error: 'red', warning: 'amber', info: 'blue' } as const;
 export default function ImportsPage() {
   const { t, locale } = useI18n();
   const can = useCan();
+  const { perm } = usePerm();
   const qc = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState(false);
@@ -169,7 +170,7 @@ export default function ImportsPage() {
             <Button variant="ghost" onClick={discard}>
               {t.imports.discard}
             </Button>
-            <Button onClick={commit} loading={committing} disabled={preview.status !== 'PREVIEW' || (preview.summary.existingActiveContracts > 0 && !replace)}>
+            <Button onClick={commit} loading={committing} disabled={!perm('imports.commit') || preview.status !== 'PREVIEW' || (preview.summary.existingActiveContracts > 0 && !replace)} title={perm('imports.commit') ? undefined : t.common.noPermission}>
               {t.imports.commit}
             </Button>
           </Card>

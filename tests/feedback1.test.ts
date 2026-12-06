@@ -32,7 +32,7 @@ describe('feedback 1', () => {
       .send({
         tenantId: ctx.tenant.id, startDate: isoIn(-10),
         spots: [{ spotId: ctx.spots[0].id, kind: 'INCLUDED' }, { spotId: ctx.spots[1].id, kind: 'PAID' }, { spotId: ctx.spots[2].id, kind: 'FREE', annualPrice: 999 }],
-        ejarAttachmentId: await uploadEjar(admin),
+        ejarNumber: '10425874963', ejarAttachmentId: await uploadEjar(admin),
       });
     expect(res.status).toBe(201);
     contractId = res.body.id;
