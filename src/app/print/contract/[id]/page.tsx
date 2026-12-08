@@ -41,7 +41,8 @@ function ContractDoc({ id }: { id: string }) {
               [t.report.preparedFor, tenantName(c.tenant, lang)],
               [t.tenants.code, c.tenant.code ?? '—'],
               [t.common.status, t.contractStatus[c.status]],
-              [t.report.contractPeriod, `${fmtDate(c.startDate, lang)} – ${fmtDate(c.endDate, lang)}`],
+              ...(c.billing === 'DAILY' ? ([[t.common.type, t.daily.title]] as [string, React.ReactNode][]) : []),
+              [t.report.contractPeriod, `${fmtDate(c.startDate, lang)} – ${fmtDate(c.endDate, lang)}${c.billing === 'DAILY' ? ` (${fmtNumber(Math.round((Date.parse(c.endDate) - Date.parse(c.startDate)) / 86_400_000) + 1, lang)} ${t.common.days})` : ''}`],
               [t.report.remaining, c.status === 'ACTIVE' ? `${fmtNumber(Math.max(0, c.daysLeft), lang)} ${t.common.days}` : '—'],
               [t.report.spotsHeld, fmtNumber(count, lang)],
               ...(c.ejarNumber ? ([[t.ejar.number, <span key="e" dir="ltr">{c.ejarNumber}</span>]] as [string, React.ReactNode][]) : []),
@@ -57,15 +58,19 @@ function ContractDoc({ id }: { id: string }) {
           </DocSection>
 
           {finance && (
-            <DocSection title={t.contracts.annual}>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="rounded-[8px] bg-[#eef2fb] px-5 py-4">
-                  <p className="text-[12px] font-semibold text-[#5b6168]">{t.contracts.annual}</p>
-                  <p className="font-sign mt-1 text-[26px] font-bold text-[#1446a0]">{fmtMoney(c.annualAmount, lang)}</p>
+            <DocSection title={c.billing === 'DAILY' ? t.vat.value : t.contracts.annual}>
+              <div className="grid grid-cols-3 gap-4">
+                <div className="rounded-[8px] bg-[#f3f4f2] px-5 py-4">
+                  <p className="text-[12px] font-semibold text-[#5b6168]">{c.billing === 'DAILY' ? t.vat.value : t.contracts.annual}</p>
+                  <p className="font-sign mt-1 text-[22px] font-bold">{fmtMoney(c.annualAmount, lang)}</p>
                 </div>
                 <div className="rounded-[8px] bg-[#f3f4f2] px-5 py-4">
-                  <p className="text-[12px] font-semibold text-[#5b6168]">{t.dashboard.monthly}</p>
-                  <p className="font-sign mt-1 text-[26px] font-bold">{fmtMoney(Number(c.annualAmount) / 12, lang)}</p>
+                  <p className="text-[12px] font-semibold text-[#5b6168]">{t.vat.vat.replace('{p}', String(Number(c.annualAmount) ? Math.round((Number(c.vatAmount ?? 0) / Number(c.annualAmount)) * 1000) / 10 : 15))}</p>
+                  <p className="font-sign mt-1 text-[22px] font-bold">{fmtMoney(Number(c.vatAmount ?? 0), lang)}</p>
+                </div>
+                <div className="rounded-[8px] bg-[#eef2fb] px-5 py-4">
+                  <p className="text-[12px] font-semibold text-[#5b6168]">{t.vat.total}</p>
+                  <p className="font-sign mt-1 text-[22px] font-bold text-[#1446a0]">{fmtMoney(Number(c.annualAmount) + Number(c.vatAmount ?? 0), lang)}</p>
                 </div>
               </div>
             </DocSection>

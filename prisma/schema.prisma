@@ -28,6 +28,7 @@ model User {
   locale            String               @default("ar")
   isActive          Boolean              @default(true)
   receiveReminders  Boolean              @default(true)
+  mustChangePassword Boolean             @default(false) // set when an admin sets the password: the user must choose their own at first login
   department        String? // e.g. LEASING | FINANCE | MANAGEMENT | SECURITY (permission template it was created from)
   lastLoginAt       DateTime?
   createdAt         DateTime             @default(now())
@@ -41,6 +42,20 @@ model User {
   approvalRequests  ApprovalRequest[]    @relation("ApprovalRequester")
   approvalsToDecide ApprovalRequest[]    @relation("ApprovalApprover")
   attachments       ContractAttachment[]
+  passwordResets    PasswordResetToken[]
+}
+
+/// "Forgot password" link: only the sha256 of the token is stored; single use, short lived.
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model RefreshToken {
@@ -73,6 +88,7 @@ model Floor {
   viewBox          Json? // [x, y, w, h] in SVG units
   officialCapacity Int? // capacity as per the management statement
   sourceFile       String? // original DWG
+  dailyRental      Boolean              @default(false) // visitor floor (2F): spots are rented by the day, not yearly
   planKind         String? // null/"svg" = generated from DWG (inlined) · "image" = uploaded from the app (shown as <image>)
   notes            String?
   spots            Spot[]
@@ -135,6 +151,7 @@ model Tenant {
   phone         String?
   crNumber      String? // commercial registration
   minSpots      Int             @default(2)
+  isExternal    Boolean         @default(false) // عميل خارجي: not a building tenant (events / visitors) — daily contracts only
   status        TenantStatus    @default(ACTIVE)
   notes         String?
   archivedAt    DateTime? // soft delete: hidden from active lists, kept for history
@@ -199,6 +216,11 @@ enum SpotKind {
   FREE // extra, not charged
 }
 
+enum ContractBilling {
+  ANNUAL // yearly parking contract (all floors except the visitor floor)
+  DAILY // visitor floor (2F): booked for a number of days
+}
+
 model Contract {
   id                String                 @id @default(cuid())
   number            String                 @unique // PK-2026-0001
@@ -206,7 +228,9 @@ model Contract {
   startDate         DateTime               @db.Date
   endDate           DateTime               @db.Date
   status            ContractStatus         @default(ACTIVE)
-  annualAmount      Decimal                @default(0) @db.Decimal(12, 2)
+  billing           ContractBilling        @default(ANNUAL)
+  annualAmount      Decimal                @default(0) @db.Decimal(12, 2) // value before VAT: yearly value, or the whole period for DAILY
+  vatAmount         Decimal                @default(0) @db.Decimal(12, 2)
   currency          String                 @default("SAR")
   needsReview       Boolean                @default(false) // imported with missing data (price/dates)
   ejarNumber        String? // رقم العقد الإلكتروني في منصة إيجار (required with the Ejar PDF for included / paid spots)
@@ -376,7 +400,8 @@ model UserPermission {
   permission       String
   allowed          Boolean  @default(true)
   requiresApproval Boolean  @default(false)
-  approverId       String?
+  approverId       String? // first approver (kept for compatibility) = approverIds[0]
+  approverIds      String[] @default([]) // approval chain, in order
   user             User     @relation("UserPermissions", fields: [userId], references: [id], onDelete: Cascade)
   approver         User?    @relation("PermissionApprover", fields: [approverId], references: [id], onDelete: SetNull)
   updatedAt        DateTime @updatedAt
@@ -405,7 +430,10 @@ model ApprovalRequest {
   summary      Json // { ar, en } human description shown to the approver
   status       ApprovalStatus @default(PENDING)
   requesterId  String
-  approverId   String
+  approverId   String // approver of the current step
+  chain        String[]       @default([]) // every approver, in order
+  step         Int            @default(0) // index in chain of the current approver
+  history      Json           @default("[]") // [{ userId, name, decision, note, at }] of steps already decided
   decisionNote String?
   decidedAt    DateTime?
   result       Json?

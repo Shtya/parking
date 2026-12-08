@@ -5,8 +5,10 @@ import { prisma } from './prisma';
 export const SettingsSchema = z.object({
   buildingName: z.object({ ar: z.string(), en: z.string() }),
   currency: z.string().length(3),
-  /** default annual price per spot type (SAR) — used for PAID spots */
-  pricing: z.object({ STANDARD: z.number().min(0), VIP: z.number().min(0), OUTSIDE: z.number().min(0) }),
+  /** default annual price per spot type (SAR) — used for PAID spots. DAILY = price per spot per day on the visitor floor (2F). */
+  pricing: z.object({ STANDARD: z.number().min(0), VIP: z.number().min(0), OUTSIDE: z.number().min(0), DAILY: z.number().min(0) }),
+  /** VAT added after the contract value (percent) */
+  vatPercent: z.number().min(0).max(100),
   /** a rented spot is shown as "expiring" when its contract ends within this many days */
   expiringThresholdDays: z.number().int().min(1).max(365),
   minSpotsPerTenant: z.number().int().min(1).max(50),
@@ -19,7 +21,8 @@ export type Settings = z.infer<typeof SettingsSchema>;
 export const DEFAULT_SETTINGS: Settings = {
   buildingName: { ar: 'مبنى ZBC التجاري', en: 'ZBC Commercial Building' },
   currency: 'SAR',
-  pricing: { STANDARD: 6000, VIP: 9000, OUTSIDE: 3000 },
+  pricing: { STANDARD: 6000, VIP: 9000, OUTSIDE: 3000, DAILY: 200 },
+  vatPercent: 15,
   expiringThresholdDays: 60,
   minSpotsPerTenant: 2,
   ownerEmails: [],

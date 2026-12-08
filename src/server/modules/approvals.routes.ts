@@ -7,6 +7,8 @@ import { audit } from '../lib/audit';
 import { logger } from '../lib/logger';
 import { ApiResponse, type ApiRequest } from '../lib/http';
 import type { AuthUser } from '../middleware/auth';
+import { describeDetails, notifyApprover, type Summary } from '../lib/approvals';
+import { isPermission } from '../lib/permissions';
 
 export const approvalsRouter = createRouter();
 const BASE = '/api/approvals';
@@ -32,7 +34,7 @@ route(
       prisma.approvalRequest.findMany({ where, include, orderBy: [{ createdAt: 'desc' }], ...paginate(query.page, query.pageSize) }),
       prisma.approvalRequest.count({ where }),
     ]);
-    return { items, total, page: query.page, pageSize: query.pageSize };
+    return { items: await withChain(items), total, page: query.page, pageSize: query.pageSize };
   },
 );
 
@@ -40,6 +42,24 @@ route(approvalsRouter, BASE, { method: 'get', path: '/count', tag: 'Approvals', 
   pending: await prisma.approvalRequest.count({ where: { approverId: user.id, status: ApprovalStatus.PENDING } }),
   mine: await prisma.approvalRequest.count({ where: { requesterId: user.id, status: ApprovalStatus.PENDING } }),
 }));
+
+interface HistoryEntry {
+  userId: string;
+  name: string;
+  decision: 'APPROVED' | 'REJECTED';
+  note: string | null;
+  at: string;
+}
+
+/** Adds the approvers of the chain (names, in order) so the UI can show "step 2 of 3". */
+async function withChain<T extends { chain: string[]; approverId: string }>(items: T[]) {
+  const ids = [...new Set(items.flatMap((i) => (i.chain.length ? i.chain : [i.approverId])))];
+  const people = await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } });
+  return items.map((i) => ({
+    ...i,
+    chainPeople: (i.chain.length ? i.chain : [i.approverId]).map((id) => people.find((p) => p.id === id) ?? { id, name: '—' }),
+  }));
+}
 
 /** Loads a pending request the current user may decide (its approver, or any admin). */
 async function decidable(id: string, user: AuthUser) {
@@ -69,8 +89,37 @@ route(
   { method: 'post', path: '/:id/approve', tag: 'Approvals', summary: 'Approve and apply the held action', params: IdParams, body: z.object({ note: z.string().max(500).optional() }), status: 200 },
   async ({ params, body, user }) => {
     const r = await decidable(params.id, user);
+    const chain = r.chain.length ? r.chain : [r.approverId];
+    const entry: HistoryEntry = { userId: user.id, name: user.name, decision: 'APPROVED', note: body.note ?? null, at: new Date().toISOString() };
+    const history = [...((r.history as unknown as HistoryEntry[]) ?? []), entry];
+    if (r.step < chain.length - 1) {
+      // not the last approver: hand the request to the next one in the chain
+      const next = r.step + 1;
+      const moved = await prisma.approvalRequest.updateMany({
+        where: { id: r.id, status: ApprovalStatus.PENDING, step: r.step },
+        data: { step: next, approverId: chain[next], history: history as unknown as Prisma.InputJsonValue },
+      });
+      if (!moved.count) throw conflict('This request was already decided', undefined, 'ALREADY_DECIDED');
+      await audit(user.id, 'APPROVE_STEP', 'ApprovalRequest', r.id, { permission: r.permission, step: r.step + 1, of: chain.length });
+      await notifyApprover(chain[next], r.requester.name, r.summary as unknown as Summary, next, chain.length);
+      const s = r.summary as { ar: string; en: string };
+      const requester = await prisma.user.findUnique({ where: { id: r.requesterId }, select: { locale: true } });
+      const ar = requester?.locale !== 'en';
+      await prisma.notification.create({
+        data: {
+          userId: r.requesterId, type: 'APPROVAL_DECISION', link: '/approvals?box=mine',
+          title: ar ? `وافق ${user.name} (المرحلة ${next} من ${chain.length}): ${s.ar}` : `${user.name} approved (step ${next} of ${chain.length}): ${s.en}`,
+          body: ar ? 'الطلب الآن عند المعتمد التالي.' : 'The request moved to the next approver.',
+        },
+      });
+      const [saved] = await withChain([await prisma.approvalRequest.findUniqueOrThrow({ where: { id: r.id }, include })]);
+      return saved;
+    }
     // claim it first so a double click cannot apply the action twice
-    const claimed = await prisma.approvalRequest.updateMany({ where: { id: r.id, status: ApprovalStatus.PENDING }, data: { status: ApprovalStatus.APPROVED, decidedAt: new Date(), decisionNote: body.note ?? null } });
+    const claimed = await prisma.approvalRequest.updateMany({
+      where: { id: r.id, status: ApprovalStatus.PENDING, step: r.step },
+      data: { status: ApprovalStatus.APPROVED, decidedAt: new Date(), decisionNote: body.note ?? null, history: history as unknown as Prisma.InputJsonValue },
+    });
     if (!claimed.count) throw conflict('This request was already decided', undefined, 'ALREADY_DECIDED');
 
     const handler = getReplayHandler(r.method, r.routePath);
@@ -106,7 +155,9 @@ route(
   { method: 'post', path: '/:id/reject', tag: 'Approvals', summary: 'Reject the held action', params: IdParams, body: z.object({ note: z.string().max(500).optional() }), status: 200 },
   async ({ params, body, user }) => {
     const r = await decidable(params.id, user);
-    const saved = await prisma.approvalRequest.update({ where: { id: r.id }, data: { status: ApprovalStatus.REJECTED, decidedAt: new Date(), decisionNote: body.note ?? null }, include });
+    const entry: HistoryEntry = { userId: user.id, name: user.name, decision: 'REJECTED', note: body.note ?? null, at: new Date().toISOString() };
+    const history = [...((r.history as unknown as HistoryEntry[]) ?? []), entry] as unknown as Prisma.InputJsonValue;
+    const saved = await prisma.approvalRequest.update({ where: { id: r.id }, data: { status: ApprovalStatus.REJECTED, decidedAt: new Date(), decisionNote: body.note ?? null, history }, include });
     await audit(user.id, 'REJECT', 'ApprovalRequest', r.id, { permission: r.permission, note: body.note });
     await notifyRequester(r, false, user, body.note);
     return saved;
@@ -121,4 +172,16 @@ route(approvalsRouter, BASE, { method: 'post', path: '/:id/cancel', tag: 'Approv
   const saved = await prisma.approvalRequest.update({ where: { id: r.id }, data: { status: ApprovalStatus.CANCELLED, decidedAt: new Date() }, include });
   await audit(user.id, 'CANCEL', 'ApprovalRequest', r.id);
   return saved;
+});
+
+route(approvalsRouter, BASE, { method: 'get', path: '/:id', tag: 'Approvals', summary: 'One request with its full details (what exactly will happen) and the approval chain', params: IdParams }, async ({ params, user }) => {
+  const r = await prisma.approvalRequest.findUnique({ where: { id: params.id }, include });
+  if (!r) throw notFound('Approval request');
+  const chain = r.chain.length ? r.chain : [r.approverId];
+  if (r.requesterId !== user.id && !chain.includes(user.id) && user.role !== Role.ADMIN) throw forbidden();
+  const [item] = await withChain([r]);
+  const details = isPermission(r.permission)
+    ? await describeDetails(r.permission, r.params as Record<string, unknown>, r.body as Record<string, unknown>)
+    : { rows: [] };
+  return { ...item, details };
 });

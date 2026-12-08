@@ -29,7 +29,8 @@ function PrintReport() {
   if (raw === 'expiring') params.expiringWithinDays = '60';
   if (raw === 'contracts' && !params.status) params.status = 'ACTIVE';
   const { data } = useQuery({ queryKey: ['print', type, params], queryFn: () => api<Result>(`/reports/${type}`, { query: { ...params, pageSize: 5000 } }) });
-  const money = data?.summary.amount !== null && data?.summary.amount !== undefined;
+  // the export dialog can leave the financial columns out (finance=0)
+  const money = sp.get('finance') !== '0' && data?.summary.amount !== null && data?.summary.amount !== undefined;
 
   const title = type === 'spots' ? t.report.spotsReport : type === 'tenants' ? t.report.tenantsReport : raw === 'expiring' ? t.reports.expiring : t.report.contractsReport;
   const filterNote = Object.entries(params)

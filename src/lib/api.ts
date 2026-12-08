@@ -73,6 +73,8 @@ export async function api<T = unknown>(path: string, opts: Opts = {}, retry = tr
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const e = (data as { error?: { code: string; message: string; details?: unknown } }).error;
+    // first sign-in with an admin-set password: everything waits until the user picks their own
+    if (e?.code === 'PASSWORD_CHANGE_REQUIRED' && typeof window !== 'undefined' && !window.location.pathname.startsWith('/change-password')) window.location.href = '/change-password';
     throw new ApiError(res.status, e?.code ?? `HTTP_${res.status}`, e?.message ?? res.statusText, e?.details);
   }
   if (res.status === 202 && (data as { approvalRequired?: boolean }).approvalRequired) {

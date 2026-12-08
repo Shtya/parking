@@ -27,6 +27,8 @@ export interface User {
   department?: Department | null;
   isActive?: boolean;
   lastLoginAt?: string | null;
+  /** password was set by an admin — must be replaced at first sign-in */
+  mustChangePassword?: boolean;
 }
 export interface TenantRef {
   id: string;
@@ -62,6 +64,8 @@ export interface Floor {
   viewBox: [number, number, number, number] | null;
   /** null / "svg" = generated from DWG (inlined) · "image" = uploaded from the app */
   planKind?: string | null;
+  /** visitor floor (2F): rented by the day */
+  dailyRental?: boolean;
   officialCapacity: number | null;
   sourceFile: string | null;
   notes: string | null;
@@ -110,6 +114,8 @@ export interface Contact {
 }
 
 export interface TenantListItem extends TenantRef {
+  /** عميل خارجي (events / visitors) */
+  isExternal?: boolean;
   officeUnits: string | null;
   email: string | null;
   phone: string | null;
@@ -161,8 +167,11 @@ export interface Contract {
   startDate: string;
   endDate: string;
   status: ContractStatus;
-  /** null when the user may not see financial data */
+  /** ANNUAL = yearly · DAILY = visitor floor (2F), booked by the day */
+  billing?: ContractBilling;
+  /** null when the user may not see financial data (before VAT; whole period for DAILY) */
   annualAmount: string | null;
+  vatAmount?: string | null;
   currency: string;
   needsReview: boolean;
   /** رقم العقد الإلكتروني في منصة إيجار */
@@ -202,10 +211,14 @@ export interface Paged<T> {
   items: T[];
 }
 
+export type ContractBilling = 'ANNUAL' | 'DAILY';
+
 export interface Settings {
   buildingName: { ar: string; en: string };
   currency: string;
-  pricing: Record<SpotType, number>;
+  /** per spot per year; DAILY = per spot per day on the visitor floor */
+  pricing: Record<SpotType | 'DAILY', number>;
+  vatPercent: number;
   expiringThresholdDays: number;
   minSpotsPerTenant: number;
   ownerEmails: string[];
@@ -233,6 +246,8 @@ export interface EffectivePermission {
   allowed: boolean;
   requiresApproval: boolean;
   approverId: string | null;
+  /** approval chain, in order */
+  approverIds?: string[];
   approver: { id: string; name: string; email: string } | null;
   source: 'role' | 'custom';
   locked: boolean;
@@ -262,4 +277,21 @@ export interface ApprovalRequest {
   decidedAt: string | null;
   error: string | null;
   createdAt: string;
+  /** approval chain (in order) and the index of the current approver */
+  chain?: string[];
+  step?: number;
+  chainPeople?: { id: string; name: string }[];
+  history?: { userId: string; name: string; decision: 'APPROVED' | 'REJECTED'; note: string | null; at: string }[];
+}
+
+export interface ApprovalDetailRow {
+  label: { ar: string; en: string };
+  value: string | { ar: string; en: string };
+}
+export interface ApprovalDetails extends ApprovalRequest {
+  details: {
+    rows: ApprovalDetailRow[];
+    spots?: { label: string; kind: SpotKind; price: number | null }[];
+    quote?: { billing: ContractBilling; days: number; amount: number | null; vatPercent: number; vatAmount: number | null; totalWithVat: number | null } | null;
+  };
 }

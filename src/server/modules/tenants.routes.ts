@@ -36,7 +36,10 @@ const TenantInput = z
   .object({
     nameAr: z.string().trim().min(2),
     nameEn: z.string().nullable().optional(),
-    code: z.string().trim().min(1).max(30).transform((v) => v.toUpperCase()),
+    // short name: required for building tenants, optional for external clients (عميل خارجي)
+    code: z.string().trim().max(30).nullable().optional().transform((v) => (v === undefined ? undefined : v ? v.toUpperCase() : null)),
+    /** عميل خارجي — not a building tenant: books the visitor floor (2F) by the day */
+    isExternal: z.boolean().default(false),
     officeUnits: z.string().nullable().optional(),
     email: z.string().trim().email(),
     phone: z.string().trim().min(5).max(30),
@@ -47,6 +50,9 @@ const TenantInput = z
     contacts: z.array(ContactInput).optional(),
   })
   .openapi('TenantInput');
+const requireCode = (b: { code?: string | null; isExternal?: boolean }) => {
+  if (!b.isExternal && !b.code) throw badRequest('Enter the short name', undefined, 'CODE_REQUIRED');
+};
 
 route(
   tenantsRouter, BASE,
@@ -120,6 +126,7 @@ route(tenantsRouter, BASE, { method: 'get', path: '/:id', tag: 'Tenants', summar
 });
 
 route(tenantsRouter, BASE, { method: 'post', path: '/', tag: 'Tenants', summary: 'Create tenant (office)', auth: WRITE, permission: 'tenants.create', body: TenantInput }, async ({ body, user }) => {
+  requireCode(body);
   const { contacts, ...data } = body;
   const t = await prisma.tenant.create({ data: { ...data, contacts: contacts?.length ? { create: contacts } : undefined }, include: { contacts: true } });
   await audit(user.id, 'CREATE', 'Tenant', t.id, { nameAr: t.nameAr });
@@ -127,6 +134,10 @@ route(tenantsRouter, BASE, { method: 'post', path: '/', tag: 'Tenants', summary:
 });
 
 route(tenantsRouter, BASE, { method: 'patch', path: '/:id', tag: 'Tenants', summary: 'Update tenant', auth: WRITE, permission: 'tenants.update', params: IdParams, body: TenantInput.omit({ contacts: true }).partial() }, async ({ params, body, user }) => {
+  if (body.code === null) {
+    const cur = await prisma.tenant.findUnique({ where: { id: params.id }, select: { isExternal: true } });
+    requireCode({ code: null, isExternal: body.isExternal ?? cur?.isExternal });
+  }
   const t = await prisma.tenant.update({ where: { id: params.id }, data: body });
   await audit(user.id, 'UPDATE', 'Tenant', t.id, body);
   return t;

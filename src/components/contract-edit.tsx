@@ -31,12 +31,18 @@ export function ContractEditModal({ open, onClose, contract: c, floors }: { open
   const { perm } = usePerm();
   const finance = perm('finance.view');
   const qc = useQueryClient();
+  // daily (2F) bookings: the stored line price covers every day — edit it as a price per day
+  const daily = c.billing === 'DAILY';
+  const oldDays = Math.max(1, Math.round((Date.parse(c.endDate) - Date.parse(c.startDate)) / 86_400_000) + 1);
+  const perDay = (v: string | null) => (v === null || v === '' ? '' : String(Math.round((Number(v) / oldDays) * 100) / 100));
+  const kindOptions: SpotKind[] = daily ? ['PAID', 'FREE'] : [...SPOT_KINDS];
+  const kindLabel = (k: SpotKind) => (daily ? (k === 'PAID' ? t.daily.paid : t.daily.free) : t.kind[k]);
   const init = () => ({
     start: c.startDate.slice(0, 10),
     end: c.endDate.slice(0, 10),
     notes: c.notes ?? '',
     ejarNumber: c.ejarNumber ?? '',
-    spots: (c.spots ?? []).map<SpotRowEdit>((s) => ({ spotId: s.spot.id, label: s.spot.label, floor: s.spot.floor.code, kind: s.kind, price: s.annualPrice ?? '' })),
+    spots: (c.spots ?? []).map<SpotRowEdit>((s) => ({ spotId: s.spot.id, label: s.spot.label, floor: s.spot.floor.code, kind: s.kind, price: daily ? perDay(s.annualPrice) : (s.annualPrice ?? '') })),
     allocs: (c.allocations ?? []).map<AllocEdit>((a) => ({ floorCode: a.floor.code, quantity: a.quantity, kind: a.kind, price: a.annualPrice === null ? '' : String(Number(a.annualPrice)) })),
   });
   const [v, setV] = useState(init);
@@ -56,7 +62,7 @@ export function ContractEditModal({ open, onClose, contract: c, floors }: { open
 
   const hasEjar = Boolean(c.attachments?.some((a) => a.kind === 'EJAR'));
   const kinds = [...v.spots.map((s) => s.kind), ...v.allocs.filter((a) => a.quantity > 0).map((a) => a.kind)];
-  const ejarRequired = c.status === 'ACTIVE' && linesDirty && !hasEjar && needsEjar(kinds);
+  const ejarRequired = !daily && c.status === 'ACTIVE' && linesDirty && !hasEjar && needsEjar(kinds);
   const lines = (fn: (x: typeof v) => typeof v) => {
     setV(fn);
     setLinesDirty(true);
@@ -67,11 +73,11 @@ export function ContractEditModal({ open, onClose, contract: c, floors }: { open
     if (ejarRequired && !ejar) return setErr(t.ejar.required);
     setBusy(true);
     try {
-      if (c.status === 'ACTIVE' && needsEjar(kinds) && !v.ejarNumber.trim()) {
+      if (!daily && c.status === 'ACTIVE' && needsEjar(kinds) && !v.ejarNumber.trim()) {
         setBusy(false);
         return setErr(t.ejar.numberRequired);
       }
-      const body: Record<string, unknown> = { startDate: v.start, endDate: v.end, notes: v.notes || null, ejarNumber: v.ejarNumber.trim() || null };
+      const body: Record<string, unknown> = { startDate: v.start, endDate: v.end, notes: v.notes || null, ...(daily ? {} : { ejarNumber: v.ejarNumber.trim() || null }) };
       if (linesDirty) {
         body.spots = v.spots.map((s) => ({ spotId: s.spotId, kind: s.kind, annualPrice: s.kind !== 'PAID' || s.price === '' || !finance ? undefined : Number(s.price) }));
         body.allocations = v.allocs
@@ -136,9 +142,9 @@ export function ContractEditModal({ open, onClose, contract: c, floors }: { open
                   </Badge>
                   <div className="flex-1" />
                   <Select value={s.kind} onChange={(e) => lines((x) => ({ ...x, spots: x.spots.map((y, j) => (j === i ? { ...y, kind: e.target.value as SpotKind } : y)) }))} className="h-9 w-44 text-[13px]">
-                    {SPOT_KINDS.map((k) => (
+                    {kindOptions.map((k) => (
                       <option key={k} value={k}>
-                        {t.kind[k]}
+                        {kindLabel(k)}
                       </option>
                     ))}
                   </Select>
@@ -150,8 +156,8 @@ export function ContractEditModal({ open, onClose, contract: c, floors }: { open
                       value={s.kind !== 'PAID' ? '' : s.price}
                       onChange={(e) => lines((x) => ({ ...x, spots: x.spots.map((y, j) => (j === i ? { ...y, price: e.target.value } : y)) }))}
                       className="h-9 w-28 text-[13px]"
-                      title={t.contracts.price}
-                      aria-label={t.contracts.price}
+                      title={daily ? t.daily.rate : t.contracts.price}
+                      aria-label={daily ? t.daily.rate : t.contracts.price}
                     />
                   )}
                   <Button size="icon" variant="ghost" onClick={() => lines((x) => ({ ...x, spots: x.spots.filter((_, j) => j !== i) }))} aria-label={t.common.delete}>
@@ -163,6 +169,7 @@ export function ContractEditModal({ open, onClose, contract: c, floors }: { open
           </section>
         )}
 
+        {!daily && (
         <section>
           <div className="mb-2 flex items-center justify-between">
             <h3 className="text-[13px] font-bold text-muted">{t.contracts.allocations}</h3>
@@ -207,15 +214,18 @@ export function ContractEditModal({ open, onClose, contract: c, floors }: { open
             ))}
           </div>
         </section>
+        )}
 
-        <Field label={needsEjar(kinds) ? `${t.ejar.number} *` : t.ejar.number}>
-          <Input dir="ltr" inputMode="numeric" maxLength={40} placeholder={t.ejar.numberPh} value={v.ejarNumber} onChange={(e) => setV({ ...v, ejarNumber: e.target.value })} />
-        </Field>
+        {!daily && (
+          <Field label={needsEjar(kinds) ? `${t.ejar.number} *` : t.ejar.number}>
+            <Input dir="ltr" inputMode="numeric" maxLength={40} placeholder={t.ejar.numberPh} value={v.ejarNumber} onChange={(e) => setV({ ...v, ejarNumber: e.target.value })} />
+          </Field>
+        )}
         <Field label={t.common.notes}>
           <Textarea value={v.notes} onChange={(e) => setV({ ...v, notes: e.target.value })} />
         </Field>
 
-        {(ejarRequired || perm('contracts.update')) && <EjarUpload value={ejar} onChange={setEjar} required={ejarRequired} />}
+        {!daily && (ejarRequired || perm('contracts.update')) && <EjarUpload value={ejar} onChange={setEjar} required={ejarRequired} />}
         {err && <p className="rounded-input bg-danger-soft px-3 py-2 text-[13px] font-semibold text-danger">{err}</p>}
       </div>
     </Modal>

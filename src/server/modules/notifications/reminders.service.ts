@@ -1,4 +1,4 @@
-import { Channel, ContractStatus, Prisma, Role } from '@prisma/client';
+import { Channel, ContractBilling, ContractStatus, Prisma, Role } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { logger } from '../../lib/logger';
 import { today, addDays, daysBetween, isoDate } from '../../lib/dates';
@@ -140,7 +140,8 @@ export async function runReminders(): Promise<ReminderRunResult> {
   const maxDays = rules[rules.length - 1].daysBefore;
   const now = today();
   const contracts = await prisma.contract.findMany({
-    where: { status: ContractStatus.ACTIVE, endDate: { gte: now, lte: addDays(now, maxDays) }, renewedBy: null },
+    // daily visitor bookings (2F) get no expiry reminders
+    where: { status: ContractStatus.ACTIVE, billing: ContractBilling.ANNUAL, endDate: { gte: now, lte: addDays(now, maxDays) }, renewedBy: null },
     include,
   });
   for (const c of contracts) {

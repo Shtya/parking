@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { Suspense, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { FileText, FileWarning, Plus, Search, Trash2 } from 'lucide-react';
+import { CalendarDays, FileText, FileWarning, Plus, Search, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { fmtDate, fmtMoney, fmtNumber, tenantName } from '@/lib/format';
 import type { Contract, ContractStatus, Paged } from '@/lib/types';
@@ -68,12 +68,20 @@ function ContractsList() {
               </Button>
             )}
             {perm('contracts.create') && (
-              <Link href="/contracts/new">
-                <Button>
-                  <Plus className="size-4" />
-                  {t.contracts.new}
-                </Button>
-              </Link>
+              <>
+                <Link href="/contracts/new?type=daily">
+                  <Button variant="outline">
+                    <CalendarDays className="size-4" />
+                    {t.daily.newButton}
+                  </Button>
+                </Link>
+                <Link href="/contracts/new">
+                  <Button>
+                    <Plus className="size-4" />
+                    {t.contracts.new}
+                  </Button>
+                </Link>
+              </>
             )}
           </>
         }
@@ -230,12 +238,15 @@ function ContractsList() {
                       </Link>
                     </Td>
                     <Td>
-                      <ContractStatusBadge status={c.status} daysLeft={c.daysLeft} />
+                      <span className="flex flex-wrap items-center gap-1">
+                        <ContractStatusBadge status={c.status} daysLeft={c.daysLeft} />
+                        {c.billing === 'DAILY' && <Badge tone="amber">{t.daily.badge}</Badge>}
+                      </span>
                     </Td>
                     <Td className="whitespace-nowrap">{fmtDate(c.startDate, locale)}</Td>
                     <Td className="whitespace-nowrap">
                       {fmtDate(c.endDate, locale)}
-                      {c.status === 'ACTIVE' && (
+                      {c.status === 'ACTIVE' && c.billing !== 'DAILY' && (
                         <p className={c.daysLeft <= 30 ? 'text-xs text-red-600' : 'text-xs text-muted'}>
                           {fmtNumber(c.daysLeft, locale)} {t.common.days}
                         </p>

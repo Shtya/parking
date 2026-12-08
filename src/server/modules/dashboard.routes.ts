@@ -60,7 +60,7 @@ route(dashboardRouter, '/api/dashboard', { method: 'get', path: '/', tag: 'Dashb
   const threshold = addDays(now, settings.expiringThresholdDays);
 
   const expiring = activeContracts
-    .filter((c) => c.endDate <= threshold)
+    .filter((c) => c.billing !== 'DAILY' && c.endDate <= threshold)
     .sort((a, b) => a.endDate.getTime() - b.endDate.getTime())
     .slice(0, 20)
     .map((c) => ({
@@ -71,12 +71,13 @@ route(dashboardRouter, '/api/dashboard', { method: 'get', path: '/', tag: 'Dashb
   // expiries per month: this month + the next 12 (an annual contract signed today ends in month 13)
   const timeline = Array.from({ length: 13 }, (_, i) => {
     const m = dayjs.utc(now).startOf('month').add(i, 'month');
-    const inMonth = activeContracts.filter((c) => dayjs.utc(c.endDate).isSame(m, 'month'));
+    const inMonth = activeContracts.filter((c) => c.billing !== 'DAILY' && dayjs.utc(c.endDate).isSame(m, 'month'));
     return { month: m.format('YYYY-MM'), contracts: inMonth.length, amount: Math.round(inMonth.reduce((a, c) => a + Number(c.annualAmount), 0)) };
   });
 
   const tenantSpots = new Map<string, { count: number; min: number }>();
   activeContracts.forEach((c) => {
+    if (c.billing === 'DAILY') return; // visitor bookings do not count toward the office minimum
     const cur = tenantSpots.get(c.tenantId) ?? { count: 0, min: c.tenant.minSpots };
     cur.count += c.spots.length + c.allocations.reduce((a, x) => a + x.quantity, 0);
     tenantSpots.set(c.tenantId, cur);

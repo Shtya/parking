@@ -25,6 +25,8 @@ const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional();
 
 const SpotFilters = z.object({
   lang: z.enum(['ar', 'en']).default('ar'),
+  /** exports: '0' = leave the financial columns out (users with finance access may still choose to) */
+  finance: z.enum(['0', '1']).optional(),
   floor: list, // B1,GF
   status: list, // AVAILABLE,RENTED_PAID,… (RENTED = any rented)
   kind: list, // INCLUDED,PAID,FREE
@@ -41,6 +43,8 @@ type SpotFiltersT = z.infer<typeof SpotFilters>;
 
 const ContractFilters = z.object({
   lang: z.enum(['ar', 'en']).default('ar'),
+  /** exports: '0' = leave the financial columns out (users with finance access may still choose to) */
+  finance: z.enum(['0', '1']).optional(),
   status: list, // ACTIVE,EXPIRED,…
   tenantId: list,
   floor: list,
@@ -63,6 +67,8 @@ type ContractFiltersT = z.infer<typeof ContractFilters>;
 
 const TenantFilters = z.object({
   lang: z.enum(['ar', 'en']).default('ar'),
+  /** exports: '0' = leave the financial columns out (users with finance access may still choose to) */
+  finance: z.enum(['0', '1']).optional(),
   q: z.string().trim().optional(),
   tenantId: list,
   belowMinimum: z.enum(['true', 'false']).optional(),
@@ -255,9 +261,9 @@ async function tenantRows(f: TenantFiltersT) {
 // ───────────────────────── Excel ─────────────────────────
 type Col = { key: string; ar: string; en: string; width?: number; fmt?: string; money?: boolean };
 
-async function sendWorkbook(res: ApiResponse, user: AuthUser, fileName: string, sheetTitle: { ar: string; en: string }, cols: Col[], rows: Record<string, unknown>[], lang: Lang, filtersNote?: string) {
+async function sendWorkbook(res: ApiResponse, user: AuthUser, fileName: string, sheetTitle: { ar: string; en: string }, cols: Col[], rows: Record<string, unknown>[], lang: Lang, filtersNote?: string, wantFinance = true) {
   const settings = await getSettings();
-  const finance = await can(user, 'finance.view');
+  const finance = wantFinance && (await can(user, 'finance.view'));
   const visible = cols.filter((c) => finance || !c.money);
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Parking Management System';
@@ -425,7 +431,7 @@ route(reportsRouter, BASE, { method: 'get', path: '/overview', tag: 'Reports', s
 // ───────────────────────── Excel exports (same filters) ─────────────────────────
 const note = (lang: Lang, q: Record<string, unknown>) => {
   const parts = Object.entries(q)
-    .filter(([k, v]) => !['lang', 'page', 'pageSize', 'sort', 'dir'].includes(k) && v !== undefined && v !== '' && !(Array.isArray(v) && !v.length) && !(k === 'archived' && v === 'false'))
+    .filter(([k, v]) => !['lang', 'page', 'pageSize', 'sort', 'dir', 'finance'].includes(k) && v !== undefined && v !== '' && !(Array.isArray(v) && !v.length) && !(k === 'archived' && v === 'false'))
     .map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(',') : String(v)}`);
   return parts.length ? `${lang === 'ar' ? 'الفلاتر' : 'Filters'}: ${parts.join(' · ')}` : '';
 };
@@ -433,18 +439,18 @@ const note = (lang: Lang, q: Record<string, unknown>) => {
 route(reportsRouter, BASE, { method: 'get', path: '/spots.xlsx', tag: 'Reports', summary: 'Spots report (Excel) — same filters as /reports/spots', auth: ROLES, query: SpotFilters, produces: 'xlsx' }, async ({ res, query, user }) => {
   const { rows } = sortPage(await spotRows(query), query.sort, query.dir, 1, 100_000);
   await sendWorkbook(res, user, 'spots', { ar: 'تقرير المواقف', en: 'Parking spots report' }, SPOT_COLS,
-    rows.map((r) => ({ ...r, statusText: tr(query.lang, STATUS_LABEL, r.status), kindText: tr(query.lang, KIND_LABEL, r.kind) })), query.lang, note(query.lang, query));
+    rows.map((r) => ({ ...r, statusText: tr(query.lang, STATUS_LABEL, r.status), kindText: tr(query.lang, KIND_LABEL, r.kind) })), query.lang, note(query.lang, query), query.finance !== '0');
 });
 
 route(reportsRouter, BASE, { method: 'get', path: '/contracts.xlsx', tag: 'Reports', summary: 'Contracts report (Excel) — same filters as /reports/contracts', auth: ROLES, query: ContractFilters, produces: 'xlsx' }, async ({ res, query, user }) => {
   const { rows } = sortPage(await contractRows(query), query.sort, query.dir, 1, 100_000);
   await sendWorkbook(res, user, 'contracts', { ar: 'تقرير العقود', en: 'Contracts report' }, CONTRACT_COLS,
-    rows.map((r) => ({ ...r, statusText: tr(query.lang, STATUS_LABEL, r.status), ejar: r.hasEjar ? '✓' : '—', review: r.needsReview ? '⚠' : '' })), query.lang, note(query.lang, query));
+    rows.map((r) => ({ ...r, statusText: tr(query.lang, STATUS_LABEL, r.status), ejar: r.hasEjar ? '✓' : '—', review: r.needsReview ? '⚠' : '' })), query.lang, note(query.lang, query), query.finance !== '0');
 });
 
 route(reportsRouter, BASE, { method: 'get', path: '/tenants.xlsx', tag: 'Reports', summary: 'Tenants report (Excel) — same filters as /reports/tenants', auth: ROLES, query: TenantFilters, produces: 'xlsx' }, async ({ res, query, user }) => {
   const { rows } = sortPage(await tenantRows(query), query.sort, query.dir, 1, 100_000);
-  await sendWorkbook(res, user, 'tenants', { ar: 'تقرير المستأجرين', en: 'Tenants report' }, TENANT_COLS, rows, query.lang, note(query.lang, query));
+  await sendWorkbook(res, user, 'tenants', { ar: 'تقرير المستأجرين', en: 'Tenants report' }, TENANT_COLS, rows, query.lang, note(query.lang, query), query.finance !== '0');
 });
 
 route(reportsRouter, BASE, { method: 'get', path: '/occupancy.xlsx', tag: 'Reports', summary: 'Occupancy per floor (Excel)', auth: ROLES, query: z.object({ lang: z.enum(['ar', 'en']).default('ar') }), produces: 'xlsx' }, async ({ res, query, user }) => {

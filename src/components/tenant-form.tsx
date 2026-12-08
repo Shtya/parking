@@ -21,6 +21,8 @@ export interface TenantFormValue {
   minSpots: number;
   status: 'ACTIVE' | 'INACTIVE';
   notes: string | null;
+  /** عميل خارجي — events / visitors, books the 2nd floor by the day */
+  isExternal?: boolean;
 }
 
 const EMPTY: TenantFormValue = { nameAr: '', nameEn: '', code: '', officeUnits: '', email: '', phone: '', crNumber: '', minSpots: 2, status: 'ACTIVE', notes: '' };
@@ -35,9 +37,16 @@ const clean = (v: TenantFormValue) => ({
   minSpots: v.minSpots,
   status: v.status,
   notes: v.notes || null,
+  isExternal: Boolean(v.isExternal),
 });
 
-export function TenantFormModal({ open, onClose, initial }: { open: boolean; onClose: () => void; initial?: TenantFormValue }) {
+/**
+ * Tenant (عميل داخلي) or external client (عميل خارجي) form.
+ * onCreated: stay on the current page and hand back the new id (e.g. pick it in a new contract).
+ */
+export function TenantFormModal({
+  open, onClose, initial, external, onCreated,
+}: { open: boolean; onClose: () => void; initial?: TenantFormValue; external?: boolean; onCreated?: (id: string) => void }) {
   const { t } = useI18n();
   const qc = useQueryClient();
   const router = useRouter();
@@ -46,10 +55,11 @@ export function TenantFormModal({ open, onClose, initial }: { open: boolean; onC
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     if (open) {
-      setV(initial ?? EMPTY);
+      setV(initial ?? { ...EMPTY, isExternal: Boolean(external), minSpots: external ? 1 : EMPTY.minSpots });
       setErr(null);
     }
-  }, [open, initial]);
+  }, [open, initial, external]);
+  const ext = Boolean(v.isExternal);
   const set = <K extends keyof TenantFormValue>(k: K, val: TenantFormValue[K]) => setV((x) => ({ ...x, [k]: val }));
 
   const submit = async (e: React.FormEvent) => {
@@ -64,7 +74,8 @@ export function TenantFormModal({ open, onClose, initial }: { open: boolean; onC
       } else {
         const created = await api<{ id: string }>('/tenants', { method: 'POST', body: clean(v) });
         toast.success(t.common.saved);
-        router.push(`/tenants/${created.id}`);
+        if (onCreated) onCreated(created.id);
+        else router.push(`/tenants/${created.id}`);
       }
       qc.invalidateQueries({ queryKey: ['tenants'] });
       onClose();
@@ -80,7 +91,7 @@ export function TenantFormModal({ open, onClose, initial }: { open: boolean; onC
     <Modal
       open={open}
       onClose={onClose}
-      title={initial?.id ? t.common.edit : t.tenants.new}
+      title={initial?.id ? t.common.edit : ext ? t.client.external : t.tenants.new}
       size="lg"
       footer={
         <>
@@ -100,12 +111,15 @@ export function TenantFormModal({ open, onClose, initial }: { open: boolean; onC
         <Field label={`${t.tenants.nameEn} (${t.tenants.optional})`}>
           <Input dir="ltr" value={v.nameEn ?? ''} onChange={(e) => set('nameEn', e.target.value)} />
         </Field>
-        <Field label={`${t.tenants.code} *`}>
-          <Input dir="ltr" required value={v.code ?? ''} onChange={(e) => set('code', e.target.value.toUpperCase())} maxLength={30} />
+        <Field label={ext ? `${t.tenants.code} (${t.tenants.optional})` : `${t.tenants.code} *`}>
+          <Input dir="ltr" required={!ext} value={v.code ?? ''} onChange={(e) => set('code', e.target.value.toUpperCase())} maxLength={30} />
         </Field>
-        <Field label={`${t.tenants.units} *`}>
-          <Input required value={v.officeUnits ?? ''} onChange={(e) => set('officeUnits', e.target.value)} placeholder="903/904" />
-        </Field>
+        {/* an external client has no office in the building */}
+        {!ext && (
+          <Field label={`${t.tenants.units} *`}>
+            <Input required value={v.officeUnits ?? ''} onChange={(e) => set('officeUnits', e.target.value)} placeholder="903/904" />
+          </Field>
+        )}
         <Field label={`${t.tenants.repEmail} *`}>
           <Input dir="ltr" type="email" required value={v.email ?? ''} onChange={(e) => set('email', e.target.value)} />
         </Field>
@@ -113,9 +127,11 @@ export function TenantFormModal({ open, onClose, initial }: { open: boolean; onC
           <Input dir="ltr" type="tel" required minLength={5} value={v.phone ?? ''} onChange={(e) => set('phone', e.target.value)} placeholder="05xxxxxxxx" />
         </Field>
         <div className="grid grid-cols-2 gap-3 sm:col-span-2 sm:max-w-[calc(50%-0.5rem)]">
-          <Field label={t.tenants.minSpots}>
-            <Input type="number" min={1} max={100} value={v.minSpots} onChange={(e) => set('minSpots', Number(e.target.value))} />
-          </Field>
+          {!ext && (
+            <Field label={t.tenants.minSpots}>
+              <Input type="number" min={1} max={100} value={v.minSpots} onChange={(e) => set('minSpots', Number(e.target.value))} />
+            </Field>
+          )}
           <Field label={t.common.status}>
             <Select value={v.status} onChange={(e) => set('status', e.target.value as 'ACTIVE')}>
               <option value="ACTIVE">{t.tenants.active}</option>

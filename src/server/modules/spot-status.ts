@@ -1,4 +1,4 @@
-import { ContractStatus, SpotDesignation, SpotKind, type Prisma } from '@prisma/client';
+import { ContractBilling, ContractStatus, SpotDesignation, SpotKind, type Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { today, daysBetween, isoDate } from '../lib/dates';
 import { getSettings } from '../lib/settings';
@@ -39,7 +39,7 @@ export async function computeSpotStates(where: Prisma.SpotWhereInput = {}): Prom
             kind: true,
             contract: {
               select: {
-                id: true, number: true, startDate: true, endDate: true, status: true, needsReview: true,
+                id: true, number: true, startDate: true, endDate: true, status: true, needsReview: true, billing: true,
                 tenant: { select: { id: true, nameAr: true, nameEn: true, code: true } },
               },
             },
@@ -56,7 +56,9 @@ export async function computeSpotStates(where: Prisma.SpotWhereInput = {}): Prom
       out.set(s.id, { status: designated });
       continue;
     }
-    const sorted = [...s.contractSpots].sort((a, b) => b.contract.endDate.getTime() - a.contract.endDate.getTime());
+    // daily (visitor floor) bookings only count while they run: before / after it the spot is simply free
+    const relevant = s.contractSpots.filter((cs) => cs.contract.billing !== ContractBilling.DAILY || (cs.contract.status === ContractStatus.ACTIVE && cs.contract.startDate <= now && cs.contract.endDate >= now));
+    const sorted = [...relevant].sort((a, b) => b.contract.endDate.getTime() - a.contract.endDate.getTime());
     const active = sorted.find((cs) => cs.contract.status === ContractStatus.ACTIVE);
     const pick = active ?? sorted[0];
     if (!pick) {
@@ -67,7 +69,7 @@ export async function computeSpotStates(where: Prisma.SpotWhereInput = {}): Prom
     const daysLeft = daysBetween(now, c.endDate);
     let status: SpotStatus;
     if (c.status === ContractStatus.EXPIRED || daysLeft < 0) status = 'EXPIRED';
-    else if (daysLeft <= settings.expiringThresholdDays) status = 'EXPIRING';
+    else if (c.billing !== ContractBilling.DAILY && daysLeft <= settings.expiringThresholdDays) status = 'EXPIRING';
     else status = RENTED_BY_KIND[pick.kind];
     out.set(s.id, {
       status,

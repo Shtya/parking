@@ -22,7 +22,8 @@ const FLOORS = [
   { code: 'GF', nameAr: 'الدور الأرضي', nameEn: 'Ground Floor', level: 0, kind: FloorKind.INDOOR },
   { code: 'MF', nameAr: 'الميزانين', nameEn: 'Mezzanine', level: 1, kind: FloorKind.INDOOR },
   { code: '1F', nameAr: 'الدور الأول (VIP)', nameEn: 'First Floor (VIP)', level: 2, kind: FloorKind.INDOOR },
-  { code: '2F', nameAr: 'الدور الثاني (الردهة الرئيسية)', nameEn: 'Second Floor (Main Lobby)', level: 3, kind: FloorKind.INDOOR },
+  // visitor floor: rented by the day (feedback 4)
+  { code: '2F', nameAr: 'الدور الثاني (الردهة الرئيسية)', nameEn: 'Second Floor (Main Lobby)', level: 3, kind: FloorKind.INDOOR, dailyRental: true },
   { code: 'YARD', nameAr: 'المواقف الخارجية', nameEn: 'External Parking', level: 10, kind: FloorKind.OUTDOOR },
 ];
 
@@ -33,7 +34,7 @@ async function seedFloors() {
     const floor = await prisma.floor.upsert({
       where: { code: f.code },
       create: { ...f, svgPath: data ? `/floors/${f.code}.svg` : null, viewBox: data?.viewBox ?? Prisma.JsonNull, sourceFile: data?.sourceFile ?? null },
-      update: { nameAr: f.nameAr, nameEn: f.nameEn, level: f.level, kind: f.kind, svgPath: data ? `/floors/${f.code}.svg` : null, viewBox: data?.viewBox ?? Prisma.JsonNull, sourceFile: data?.sourceFile ?? null },
+      update: { nameAr: f.nameAr, nameEn: f.nameEn, level: f.level, kind: f.kind, ...('dailyRental' in f ? { dailyRental: f.dailyRental } : {}), svgPath: data ? `/floors/${f.code}.svg` : null, viewBox: data?.viewBox ?? Prisma.JsonNull, sourceFile: data?.sourceFile ?? null },
     });
     if (!data) continue;
     const existing = new Map((await prisma.spot.findMany({ where: { floorId: floor.id }, select: { id: true, label: true, geometrySource: true } })).map((s) => [s.label, s]));

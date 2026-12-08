@@ -110,7 +110,11 @@ function ContractDetail({ id }: { id: string }) {
   const byFloor = new Map<string, NonNullable<Contract['spots']>>();
   c.spots?.forEach((s) => byFloor.set(s.spot.floor.code, [...(byFloor.get(s.spot.floor.code) ?? []), s]));
   const total = (c.spots?.length ?? 0) + (c.allocations?.reduce((a, x) => a + x.quantity, 0) ?? 0);
-  const canRenew = (c.status === 'ACTIVE' || c.status === 'EXPIRED') && !c.renewedBy;
+  const daily = c.billing === 'DAILY';
+  // daily (2F) bookings are not renewed — a new booking is made instead
+  const canRenew = !daily && (c.status === 'ACTIVE' || c.status === 'EXPIRED') && !c.renewedBy;
+  const bookedDays = Math.round((Date.parse(c.endDate) - Date.parse(c.startDate)) / 86_400_000) + 1;
+  const vatAmount = c.vatAmount == null || c.annualAmount == null ? null : Number(c.vatAmount);
   const archived = Boolean(c.archivedAt);
   const running = c.status === 'ACTIVE' || c.status === 'DRAFT';
   const canTerminate = !archived && running && perm('contracts.terminate');
@@ -132,6 +136,7 @@ function ContractDetail({ id }: { id: string }) {
           <span className="flex flex-wrap items-center gap-2">
             {c.number}
             <ContractStatusBadge status={c.status} daysLeft={c.daysLeft} />
+            {daily && <Badge tone="amber">{t.daily.short}</Badge>}
             {c.needsReview && <Badge tone="amber">{t.contracts.needsReview}</Badge>}
             {archived && <Badge tone="red">{t.report.archived}</Badge>}
           </span>
@@ -206,6 +211,12 @@ function ContractDetail({ id }: { id: string }) {
           <p className="mt-3 text-[14px]">
             <span className="font-semibold">{fmtDate(c.startDate, locale)}</span> <span className="text-muted">–</span>{' '}
             <span className="font-semibold">{fmtDate(c.endDate, locale)}</span>
+            {daily && (
+              <span className="text-muted">
+                {' '}
+                · {fmtNumber(bookedDays, locale)} {bookedDays === 1 ? t.common.day : t.common.days}
+              </span>
+            )}
           </p>
           {c.terminatedAt && (
             <p className="mt-2 text-sm font-semibold text-danger">
@@ -241,11 +252,25 @@ function ContractDetail({ id }: { id: string }) {
         </div>
         <dl className="grid content-start gap-px overflow-hidden rounded-sheet bg-border/70 shadow-e1">
           <div className="bg-surface p-5">
-            <dt className="text-[13px] font-semibold text-muted">{t.contracts.annual}</dt>
+            <dt className="text-[13px] font-semibold text-muted">{daily ? t.vat.value : t.contracts.annual}</dt>
             <dd className="font-sign mt-1 text-[24px] leading-tight font-bold">{fmtMoney(c.annualAmount, locale)}</dd>
-            <dd className="text-[13px] text-muted">
-              {fmtMoney(Number(c.annualAmount) / 12, locale)} {t.dashboard.monthly}
-            </dd>
+            {!daily && c.annualAmount != null && (
+              <dd className="text-[13px] text-muted">
+                {fmtMoney(Number(c.annualAmount) / 12, locale)} {t.dashboard.monthly}
+              </dd>
+            )}
+            {vatAmount != null && (
+              <dd className="mt-2 grid gap-0.5 border-t border-border/70 pt-2 text-[13px]">
+                <span className="flex justify-between gap-3">
+                  <span className="text-muted">{t.vat.vat.replace('{p}', String(Number(c.annualAmount) ? Math.round((vatAmount / Number(c.annualAmount)) * 1000) / 10 : 15))}</span>
+                  <b className="font-sign">{fmtMoney(vatAmount, locale)}</b>
+                </span>
+                <span className="flex justify-between gap-3">
+                  <span className="font-semibold">{t.vat.total}</span>
+                  <b className="font-sign">{fmtMoney(Number(c.annualAmount) + vatAmount, locale)}</b>
+                </span>
+              </dd>
+            )}
           </div>
           <div className="bg-surface p-5">
             <dt className="text-[13px] font-semibold text-muted">{t.contracts.totalSpots}</dt>

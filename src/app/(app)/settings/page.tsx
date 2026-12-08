@@ -10,6 +10,7 @@ import type { Channel, Department, Role, Settings, SpotType, User } from '@/lib/
 import { Badge, Button, Card, CardHeader, Checkbox, Field, Input, Modal, PageHeader, Select, Table, Td, Th } from '@/components/ui';
 import { useCan, usePerm, useI18n, useMe } from '@/components/providers';
 import { PermissionsModal } from '@/components/permissions-editor';
+import { PasswordChecklist, isStrongPassword } from '@/components/password-rules';
 
 interface Rule {
   id: string;
@@ -96,8 +97,14 @@ function GeneralSettings() {
                 <Input type="number" min={0} value={v.pricing[k]} onChange={(e) => setV({ ...v, pricing: { ...v.pricing, [k]: Number(e.target.value) } })} />
               </Field>
             ))}
+            <Field label={t.daily.pricing}>
+              <Input type="number" min={0} value={v.pricing.DAILY ?? 200} onChange={(e) => setV({ ...v, pricing: { ...v.pricing, DAILY: Number(e.target.value) } })} />
+            </Field>
           </div>
         </div>
+        <Field label={t.vat.percent}>
+          <Input type="number" min={0} max={100} step="0.5" value={v.vatPercent ?? 15} onChange={(e) => setV({ ...v, vatPercent: Number(e.target.value) })} />
+        </Field>
       </fieldset>
     </Card>
   );
@@ -245,6 +252,16 @@ function Users() {
     }
   };
   const [v, setV] = useState({ name: '', email: '', role: 'STAFF' as Role, password: '', department: '' as Department | '' });
+  // admin sets a temporary password; the user must replace it at first sign-in
+  const [resetFor, setResetFor] = useState<User | null>(null);
+  const [tempPw, setTempPw] = useState('');
+  const saveTempPw = async () => {
+    if (!resetFor || !isStrongPassword(tempPw)) return;
+    await patch(resetFor, { password: tempPw });
+    toast.success(t.common.saved);
+    setResetFor(null);
+    setTempPw('');
+  };
   const create = async () => {
     try {
       await api('/users', { method: 'POST', body: { ...v, department: v.department || null, locale } });
@@ -328,8 +345,8 @@ function Users() {
                     size="sm"
                     variant="ghost"
                     onClick={() => {
-                      const p = prompt(t.settings.newPassword);
-                      if (p && p.length >= 8) patch(u, { password: p }).then(() => toast.success(t.common.saved));
+                      setTempPw('');
+                      setResetFor(u);
                     }}
                   >
                     {t.settings.changePassword}
@@ -402,7 +419,7 @@ function Users() {
             <Button variant="ghost" onClick={() => setOpen(false)}>
               {t.common.cancel}
             </Button>
-            <Button onClick={create} disabled={!v.name || !v.email || v.password.length < 8}>
+            <Button onClick={create} disabled={!v.name || !v.email || !isStrongPassword(v.password)}>
               {t.common.create}
             </Button>
           </>
@@ -440,9 +457,32 @@ function Users() {
               ))}
             </Select>
           </Field>
-          <Field label={t.settings.password} hint="≥ 8">
+          <Field label={t.settings.password} hint={t.auth.tempHint} className="sm:col-span-2">
             <Input type="password" autoComplete="new-password" value={v.password} onChange={(e) => setV({ ...v, password: e.target.value })} />
           </Field>
+          <PasswordChecklist value={v.password} className="sm:col-span-2" />
+        </div>
+      </Modal>
+      <Modal
+        open={!!resetFor}
+        onClose={() => setResetFor(null)}
+        title={`${t.settings.changePassword} — ${resetFor?.name ?? ''}`}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setResetFor(null)}>
+              {t.common.cancel}
+            </Button>
+            <Button onClick={saveTempPw} disabled={!isStrongPassword(tempPw)}>
+              {t.common.save}
+            </Button>
+          </>
+        }
+      >
+        <div className="grid gap-3">
+          <Field label={t.settings.newPassword} hint={t.auth.tempHint}>
+            <Input type="password" autoComplete="new-password" value={tempPw} onChange={(e) => setTempPw(e.target.value)} />
+          </Field>
+          <PasswordChecklist value={tempPw} />
         </div>
       </Modal>
     </Card>
@@ -465,6 +505,7 @@ function Profile() {
     }
   }, [me]);
   const save = async () => {
+    if (pw.newPassword && !isStrongPassword(pw.newPassword)) return toast.error(t.auth.weak);
     try {
       await api('/auth/me', { method: 'PATCH', body: { name, phone: phone || null, receiveReminders: rem, ...(pw.newPassword ? pw : {}) } });
       toast.success(t.common.saved);
@@ -497,6 +538,7 @@ function Profile() {
         <Field label={t.settings.newPassword}>
           <Input type="password" autoComplete="new-password" value={pw.newPassword} onChange={(e) => setPw({ ...pw, newPassword: e.target.value })} />
         </Field>
+        {pw.newPassword && <PasswordChecklist value={pw.newPassword} className="sm:col-span-2" />}
         <Checkbox label={t.tenants.reminders} checked={rem} onChange={setRem} />
       </div>
     </Card>

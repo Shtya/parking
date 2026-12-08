@@ -14,6 +14,9 @@ export const MONEY_KEYS = new Set([
   'revenueAtRisk',
   'pricing',
   'price',
+  'vatAmount',
+  'totalWithVat',
+  'dailyRate',
 ]);
 
 

@@ -120,7 +120,7 @@ export function route<B extends z.ZodTypeAny | undefined = undefined, Q extends 
       if (decision.requiresApproval && !req.approved) {
         const request = await holdForApproval({
           permission: spec.permission, method: spec.method, routePath: full,
-          params: req.params, query: req.query, body: req.body ?? {}, user: req.user, approverId: decision.approverId,
+          params: req.params, query: req.query, body: req.body ?? {}, user: req.user, approverIds: decision.approverIds,
         });
         return { data: { approvalRequired: true, request }, status: 202 };
       }

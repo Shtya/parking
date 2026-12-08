@@ -5,6 +5,9 @@ import { prisma } from '../lib/prisma';
 import { env, isProd } from '../lib/env';
 import { createRouter, route } from '../lib/route';
 import { unauthorized, badRequest } from '../lib/errors';
+import { StrongPassword } from '../lib/password';
+import { logger } from '../lib/logger';
+import { emailChannel } from './notifications/channels';
 import { audit } from '../lib/audit';
 import { rateLimit } from '../lib/rate-limit';
 import type { ApiResponse } from '../lib/http';
@@ -38,8 +41,8 @@ async function issueTokens(res: ApiResponse, user: AuthUser) {
   return { accessToken, refreshToken, expiresAt };
 }
 
-const publicUser = (u: { id: string; email: string; name: string; role: AuthUser['role']; locale: string; phone: string | null; receiveReminders: boolean }) => ({
-  id: u.id, email: u.email, name: u.name, role: u.role, locale: u.locale, phone: u.phone, receiveReminders: u.receiveReminders,
+const publicUser = (u: { id: string; email: string; name: string; role: AuthUser['role']; locale: string; phone: string | null; receiveReminders: boolean; mustChangePassword: boolean }) => ({
+  id: u.id, email: u.email, name: u.name, role: u.role, locale: u.locale, phone: u.phone, receiveReminders: u.receiveReminders, mustChangePassword: u.mustChangePassword,
 });
 
 route(
@@ -110,18 +113,82 @@ route(
       locale: z.enum(['ar', 'en']).optional(),
       receiveReminders: z.boolean().optional(),
       currentPassword: z.string().optional(),
-      newPassword: z.string().min(8).optional(),
+      newPassword: StrongPassword.optional(),
     }),
   },
-  async ({ user, body }) => {
+  async ({ user, body, res }) => {
     const { currentPassword, newPassword, ...rest } = body;
     const data: Record<string, unknown> = { ...rest };
     if (newPassword) {
       const u = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
       if (!currentPassword || !(await bcrypt.compare(currentPassword, u.passwordHash))) throw badRequest('Current password is incorrect');
+      if (await bcrypt.compare(newPassword, u.passwordHash)) throw badRequest('Choose a new password different from the current one', undefined, 'SAME_PASSWORD');
       data.passwordHash = await bcrypt.hash(newPassword, 10);
+      data.mustChangePassword = false;
     }
     const u = await prisma.user.update({ where: { id: user.id }, data });
+    if (newPassword) {
+      // fresh session without the "must change password" mark; other sessions are signed out
+      await prisma.refreshToken.updateMany({ where: { userId: u.id, revokedAt: null }, data: { revokedAt: new Date() } });
+      await issueTokens(res, u);
+      await audit(u.id, 'PASSWORD_CHANGE', 'User', u.id);
+    }
     return publicUser(u);
+  },
+);
+
+// ── forgot password: e-mailed single-use link ──
+
+const RESET_TTL_MIN = 30;
+
+/** Base address for links in e-mails: configured app URL, otherwise the address the request came to. */
+const appOrigin = (url: URL) => (env.APP_URL || url.origin).replace(/\/$/, '');
+
+route(
+  authRouter, BASE,
+  {
+    method: 'post', path: '/forgot', tag: 'Auth', auth: false, status: 200,
+    summary: 'Send a password-reset link by e-mail',
+    description: 'Always answers ok (whether or not the address exists) so accounts cannot be probed. The link is valid for 30 minutes and works once.',
+    body: z.object({ email: z.string().email().toLowerCase() }),
+  },
+  async ({ body, req }) => {
+    rateLimit(`forgot:${req.ip}`, 5, 15 * 60 * 1000);
+    const user = await prisma.user.findUnique({ where: { email: body.email } });
+    if (user?.isActive) {
+      const token = crypto.randomBytes(32).toString('hex');
+      await prisma.passwordResetToken.updateMany({ where: { userId: user.id, usedAt: null }, data: { usedAt: new Date() } });
+      await prisma.passwordResetToken.create({ data: { userId: user.id, tokenHash: hash(token), expiresAt: new Date(Date.now() + RESET_TTL_MIN * 60_000) } });
+      const link = `${appOrigin(req.url)}/reset-password?token=${token}`;
+      const ar = user.locale !== 'en';
+      const subject = ar ? 'إعادة تعيين كلمة المرور — المنصة الرئيسية' : 'Reset your password — Main Platform';
+      const text = ar
+        ? `مرحباً ${user.name}،\n\nطلبت إعادة تعيين كلمة المرور. افتح الرابط التالي خلال ${RESET_TTL_MIN} دقيقة:\n${link}\n\nإذا لم تطلب ذلك فتجاهل هذه الرسالة.`
+        : `Hello ${user.name},\n\nYou asked to reset your password. Open this link within ${RESET_TTL_MIN} minutes:\n${link}\n\nIf you did not ask for this, ignore this e-mail.`;
+      const sent = await emailChannel.send({ to: user.email, subject, text });
+      if (sent.status !== 'SENT') logger.warn({ userId: user.id, status: sent.status }, 'password reset e-mail not sent');
+      await audit(user.id, 'PASSWORD_RESET_REQUEST', 'User', user.id, { email: sent.status });
+    }
+    return { ok: true };
+  },
+);
+
+route(
+  authRouter, BASE,
+  {
+    method: 'post', path: '/reset', tag: 'Auth', auth: false, status: 200, summary: 'Set a new password with the e-mailed link',
+    body: z.object({ token: z.string().min(20).max(200), password: StrongPassword }),
+  },
+  async ({ body, req }) => {
+    rateLimit(`reset:${req.ip}`, 20, 15 * 60 * 1000);
+    const row = await prisma.passwordResetToken.findUnique({ where: { tokenHash: hash(body.token) }, include: { user: true } });
+    if (!row || row.usedAt || row.expiresAt < new Date() || !row.user.isActive) throw badRequest('This link is invalid or has expired — ask for a new one', undefined, 'RESET_LINK_INVALID');
+    await prisma.$transaction([
+      prisma.passwordResetToken.update({ where: { id: row.id }, data: { usedAt: new Date() } }),
+      prisma.user.update({ where: { id: row.userId }, data: { passwordHash: await bcrypt.hash(body.password, 10), mustChangePassword: false } }),
+      prisma.refreshToken.updateMany({ where: { userId: row.userId, revokedAt: null }, data: { revokedAt: new Date() } }),
+    ]);
+    await audit(row.userId, 'PASSWORD_RESET', 'User', row.userId);
+    return { ok: true };
   },
 );

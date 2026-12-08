@@ -1,8 +1,8 @@
-import { AttachmentKind, ContractStatus, Prisma, Role, SpotKind } from '@prisma/client';
+import { AttachmentKind, ContractBilling, ContractStatus, Prisma, Role, SpotKind } from '@prisma/client';
 import { z } from '../lib/zod';
 import { prisma } from '../lib/prisma';
 import { badRequest, conflict, notFound, forbidden } from '../lib/errors';
-import { annualEnd, addDays, toDateOnly, today, isoDate } from '../lib/dates';
+import { annualEnd, addDays, toDateOnly, today, isoDate, daysBetween } from '../lib/dates';
 import { getSettings } from '../lib/settings';
 import type { AuthUser } from '../middleware/auth';
 import { audit } from '../lib/audit';
@@ -25,6 +25,8 @@ export const AllocationInput = z.object({
 export const ContractInput = z
   .object({
     tenantId: z.string(),
+    /** ANNUAL = yearly contract (default) · DAILY = visitor floor (2F) booking: priced per spot per day, no Ejar, no minimum */
+    billing: z.nativeEnum(ContractBilling).default(ContractBilling.ANNUAL),
     startDate: DATE,
     endDate: DATE.optional(),
     spots: z.array(ContractSpotInput).default([]),
@@ -113,20 +115,43 @@ export async function assertSpotsFree(tx: Tx, spotIds: string[], start: Date, en
   }
 }
 
-async function buildLines(tx: Tx, spots: z.infer<typeof ContractSpotInput>[], allocations: z.infer<typeof AllocationInput>[], increase = 0) {
+/** Days of a daily booking, both ends included (start = end → 1 day). */
+export const bookingDays = (start: Date, end: Date) => daysBetween(start, end) + 1;
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Prices every line. ANNUAL: price per spot per year. DAILY: the given price is per spot per day and
+ * the stored line price is the whole booking (rate × days), so totals stay a plain sum everywhere.
+ */
+async function buildLines(
+  tx: Tx, spots: z.infer<typeof ContractSpotInput>[], allocations: z.infer<typeof AllocationInput>[], increase = 0,
+  billing: ContractBilling = ContractBilling.ANNUAL, days = 1,
+) {
   const settings = await getSettings(tx);
+  const daily = billing === ContractBilling.DAILY;
   const ids = [...new Set(spots.map((s) => s.spotId))];
   if (ids.length !== spots.length) throw badRequest('Duplicate spot in contract');
-  const dbSpots = await tx.spot.findMany({ where: { id: { in: ids } } });
+  const dbSpots = await tx.spot.findMany({ where: { id: { in: ids } }, include: { floor: { select: { code: true, dailyRental: true } } } });
   if (dbSpots.length !== ids.length) throw badRequest('One or more spots do not exist');
   const inactive = dbSpots.filter((s) => !s.isActive);
   if (inactive.length) throw badRequest(`Spot(s) out of service: ${inactive.map((s) => s.label).join(', ')}`);
+  // the visitor floor is only booked by the day, every other floor only yearly
+  const wrongFloor = dbSpots.filter((s) => s.floor.dailyRental !== daily);
+  if (wrongFloor.length)
+    throw badRequest(
+      daily ? 'Daily bookings can only use visitor-floor spots' : 'Visitor-floor spots are booked by the day — use a daily (2F) contract',
+      { spots: wrongFloor.map((s) => `${s.floor.code}-${s.label}`) }, daily ? 'DAILY_FLOOR_ONLY' : 'DAILY_FLOOR_SPOT',
+    );
+  if (daily && allocations.length) throw badRequest('Daily bookings use numbered visitor-floor spots only', undefined, 'DAILY_FLOOR_ONLY');
+  if (daily && spots.some((s) => s.kind === SpotKind.INCLUDED)) throw badRequest('Daily bookings are paid or free spots only', undefined, 'DAILY_KIND');
   const factor = 1 + increase / 100;
   const spotLines = spots.map((s) => {
     const spot = dbSpots.find((d) => d.id === s.spotId)!;
     // included-with-office and free extras are never charged
-    const base = s.kind !== SpotKind.PAID ? 0 : (s.annualPrice ?? settings.pricing[spot.type as keyof typeof settings.pricing] ?? 0);
-    return { spotId: s.spotId, kind: s.kind, annualPrice: new Prisma.Decimal(Math.round(base * factor * 100) / 100) };
+    const unit = daily ? settings.pricing.DAILY : settings.pricing[spot.type as 'STANDARD' | 'VIP' | 'OUTSIDE'];
+    const base = s.kind !== SpotKind.PAID ? 0 : (s.annualPrice ?? unit ?? 0) * (daily ? days : 1);
+    return { spotId: s.spotId, kind: s.kind, annualPrice: new Prisma.Decimal(round2(base * factor)) };
   });
   const floors = await tx.floor.findMany({ where: { code: { in: allocations.map((a) => a.floorCode.toUpperCase()) } } });
   const allocLines = allocations.map((a) => {
@@ -137,7 +162,16 @@ async function buildLines(tx: Tx, spots: z.infer<typeof ContractSpotInput>[], al
   });
   const total = spotLines.reduce((a, l) => a + Number(l.annualPrice), 0) + allocLines.reduce((a, l) => a + Number(l.annualPrice) * l.quantity, 0);
   const count = spotLines.length + allocLines.reduce((a, l) => a + l.quantity, 0);
-  return { spotLines, allocLines, total: Math.round(total * 100) / 100, count };
+  return { spotLines, allocLines, total: round2(total), count, vatPercent: settings.vatPercent };
+}
+
+const vatOf = (amount: number, percent: number) => round2((amount * percent) / 100);
+
+/** External clients (events / visitors) only book the visitor floor by the day. */
+async function assertClient(tx: Tx, tenantId: string, billing: ContractBilling) {
+  const t = await tx.tenant.findUnique({ where: { id: tenantId }, select: { isExternal: true } });
+  if (!t) throw notFound('Tenant');
+  if (t.isExternal && billing !== ContractBilling.DAILY) throw badRequest('External clients can only book visitor-floor spots by the day', undefined, 'EXTERNAL_DAILY_ONLY');
 }
 
 async function assertMinimum(tx: Tx, tenantId: string, count: number, allowBelow: boolean, user: AuthUser) {
@@ -154,23 +188,29 @@ const TX = { timeout: 30_000, maxWait: 10_000 };
 
 export async function createContract(input: ContractInputT, user: AuthUser) {
   return prisma.$transaction(async (tx) => {
+    const daily = input.billing === ContractBilling.DAILY;
     const start = toDateOnly(input.startDate);
-    const end = input.endDate ? toDateOnly(input.endDate) : annualEnd(start);
-    if (end <= start) throw badRequest('End date must be after start date');
-    const lines = await buildLines(tx, input.spots, input.allocations);
-    await assertMinimum(tx, input.tenantId, lines.count, input.allowBelowMinimum, user);
+    // a daily booking defaults to one day; an annual contract to one year
+    const end = input.endDate ? toDateOnly(input.endDate) : daily ? start : annualEnd(start);
+    if (daily ? end < start : end <= start) throw badRequest(daily ? 'End date cannot be before the start date' : 'End date must be after start date');
+    await assertClient(tx, input.tenantId, input.billing);
+    const lines = await buildLines(tx, input.spots, input.allocations, 0, input.billing, bookingDays(start, end));
+    if (daily && !lines.count) throw badRequest('Choose at least one spot');
+    if (!daily) await assertMinimum(tx, input.tenantId, lines.count, input.allowBelowMinimum, user);
     await assertSpotsFree(tx, lines.spotLines.map((l) => l.spotId), start, end);
-    requireEjar(input.status, [...lines.spotLines, ...lines.allocLines].map((l) => l.kind), input.ejarAttachmentId, input.ejarNumber);
+    if (!daily) requireEjar(input.status, [...lines.spotLines, ...lines.allocLines].map((l) => l.kind), input.ejarAttachmentId, input.ejarNumber);
+    const amount = input.annualAmount ?? lines.total;
     const contract = await tx.contract.create({
       data: {
         number: await nextContractNumber(tx, start.getUTCFullYear()),
-        tenantId: input.tenantId, startDate: start, endDate: end, status: input.status, ejarNumber: input.ejarNumber?.trim() || null,
-        annualAmount: input.annualAmount ?? lines.total, notes: input.notes,
+        tenantId: input.tenantId, startDate: start, endDate: end, status: input.status, billing: input.billing,
+        ejarNumber: daily ? null : input.ejarNumber?.trim() || null,
+        annualAmount: amount, vatAmount: vatOf(amount, lines.vatPercent), notes: input.notes,
         spots: { create: lines.spotLines }, allocations: { create: lines.allocLines },
       },
     });
-    if (input.ejarAttachmentId) await linkEjar(tx, contract.id, input.ejarAttachmentId, user);
-    await audit(user.id, 'CREATE', 'Contract', contract.id, { number: contract.number, spots: lines.spotLines.length }, tx);
+    if (input.ejarAttachmentId && !daily) await linkEjar(tx, contract.id, input.ejarAttachmentId, user);
+    await audit(user.id, 'CREATE', 'Contract', contract.id, { number: contract.number, billing: input.billing, spots: lines.spotLines.length }, tx);
     return contract;
   }, TX);
 }
@@ -180,6 +220,7 @@ export async function renewContract(id: string, input: z.infer<typeof RenewInput
     const old = await tx.contract.findUnique({ where: { id }, include: { spots: true, allocations: { include: { floor: true } }, renewedBy: true } });
     if (!old) throw notFound('Contract');
     if (old.renewedBy) throw conflict(`Contract already renewed by ${old.renewedBy.number}`);
+    if (old.billing === ContractBilling.DAILY) throw badRequest('Daily bookings are not renewed — create a new booking', undefined, 'DAILY_NO_RENEW');
     if (!([ContractStatus.ACTIVE, ContractStatus.EXPIRED] as ContractStatus[]).includes(old.status)) throw badRequest(`Cannot renew a ${old.status} contract`);
     const start = input.startDate ? toDateOnly(input.startDate) : addDays(old.endDate, 1);
     const end = input.endDate ? toDateOnly(input.endDate) : annualEnd(start);
@@ -194,7 +235,8 @@ export async function renewContract(id: string, input: z.infer<typeof RenewInput
       data: {
         number: await nextContractNumber(tx, start.getUTCFullYear()),
         tenantId: old.tenantId, startDate: start, endDate: end, status: ContractStatus.ACTIVE,
-        annualAmount: input.annualAmount ?? lines.total, notes: input.notes ?? old.notes, renewedFromId: old.id, ejarNumber: input.ejarNumber?.trim() || null,
+        annualAmount: input.annualAmount ?? lines.total, vatAmount: vatOf(input.annualAmount ?? lines.total, lines.vatPercent),
+        notes: input.notes ?? old.notes, renewedFromId: old.id, ejarNumber: input.ejarNumber?.trim() || null,
         spots: { create: lines.spotLines }, allocations: { create: lines.allocLines },
       },
     });
@@ -229,23 +271,26 @@ export async function updateContract(id: string, input: Partial<ContractInputT> 
     if (input.needsReview !== undefined) data.needsReview = input.needsReview;
     if (input.status && c.status === ContractStatus.DRAFT) data.status = input.status;
     const start = input.startDate ? toDateOnly(input.startDate) : c.startDate;
-    const end = input.endDate ? toDateOnly(input.endDate) : input.startDate ? annualEnd(start) : c.endDate;
+    const daily = c.billing === ContractBilling.DAILY;
+    const end = input.endDate ? toDateOnly(input.endDate) : input.startDate ? (daily ? start : annualEnd(start)) : c.endDate;
     if (input.startDate || input.endDate) {
       if (!editable) throw badRequest('Dates can only be changed on active or draft contracts');
-      if (end <= start) throw badRequest('End date must be after start date');
+      if (daily ? end < start : end <= start) throw badRequest('End date must be after start date');
       data.startDate = start;
       data.endDate = end;
     }
-    if (input.spots || input.allocations) {
+    // a daily booking is re-priced whenever its days change (stored line price = rate × days)
+    if (input.spots || input.allocations || (daily && (input.startDate || input.endDate))) {
       if (!editable) throw badRequest('Spots can only be changed on active or draft contracts');
       const current = await tx.contract.findUniqueOrThrow({ where: { id }, include: { spots: true, allocations: { include: { floor: true } } } });
-      const spots = input.spots ?? current.spots.map((s) => ({ spotId: s.spotId, kind: s.kind, annualPrice: Number(s.annualPrice) }));
+      const oldDays = daily ? bookingDays(c.startDate, c.endDate) : 1;
+      const spots = input.spots ?? current.spots.map((s) => ({ spotId: s.spotId, kind: s.kind, annualPrice: round2(Number(s.annualPrice) / oldDays) }));
       const allocations = input.allocations ?? current.allocations.map((a) => ({ floorCode: a.floor.code, quantity: a.quantity, kind: a.kind, annualPrice: Number(a.annualPrice) }));
-      const lines = await buildLines(tx, spots, allocations);
-      await assertMinimum(tx, c.tenantId, lines.count, input.allowBelowMinimum ?? false, user);
+      const lines = await buildLines(tx, spots, allocations, 0, c.billing, bookingDays(start, end));
+      if (!daily) await assertMinimum(tx, c.tenantId, lines.count, input.allowBelowMinimum ?? false, user);
       await assertSpotsFree(tx, lines.spotLines.map((l) => l.spotId), start, end, [id]);
       const hasEjar = (await tx.contractAttachment.count({ where: { contractId: id, kind: AttachmentKind.EJAR } })) > 0;
-      requireEjar(
+      if (!daily) requireEjar(
         input.status ?? c.status, [...lines.spotLines, ...lines.allocLines].map((l) => l.kind),
         hasEjar ? 'existing' : input.ejarAttachmentId, input.ejarNumber !== undefined ? input.ejarNumber : c.ejarNumber ?? (hasEjar ? 'existing' : null),
       );
@@ -254,7 +299,11 @@ export async function updateContract(id: string, input: Partial<ContractInputT> 
       data.spots = { create: lines.spotLines };
       data.allocations = { create: lines.allocLines };
       data.annualAmount = input.annualAmount ?? lines.total;
-    } else if (input.annualAmount !== undefined) data.annualAmount = input.annualAmount;
+      data.vatAmount = vatOf(input.annualAmount ?? lines.total, lines.vatPercent);
+    } else if (input.annualAmount !== undefined) {
+      data.annualAmount = input.annualAmount;
+      data.vatAmount = vatOf(input.annualAmount, (await getSettings(tx)).vatPercent);
+    }
     const updated = await tx.contract.update({ where: { id }, data });
     if (input.ejarAttachmentId) await linkEjar(tx, id, input.ejarAttachmentId, user);
     await audit(user.id, 'UPDATE', 'Contract', id, input, tx);
@@ -299,4 +348,27 @@ export async function expireOverdueContracts() {
   const overdue = await prisma.contract.findMany({ where: { status: ContractStatus.ACTIVE, endDate: { lt: today() } }, select: { id: true } });
   if (overdue.length) await prisma.contract.updateMany({ where: { id: { in: overdue.map((o) => o.id) } }, data: { status: ContractStatus.EXPIRED } });
   return overdue.map((o) => o.id);
+}
+
+/**
+ * Prices a contract body without saving anything (approval details / previews).
+ * Same rules as createContract; errors are returned as null so a description never fails.
+ */
+export async function quoteContract(raw: unknown) {
+  try {
+    // the stored request body is raw JSON: apply the same defaults as the API (kind = PAID …)
+    const parsed = ContractInput.safeParse(raw);
+    if (!parsed.success) return null;
+    const body = parsed.data;
+    const billing = body.billing ?? ContractBilling.ANNUAL;
+    const start = body.startDate ? toDateOnly(body.startDate) : today();
+    const end = body.endDate ? toDateOnly(body.endDate) : billing === ContractBilling.DAILY ? start : annualEnd(start);
+    const days = bookingDays(start, end);
+    const lines = await buildLines(prisma as unknown as Tx, body.spots ?? [], body.allocations ?? [], 0, billing, days);
+    const amount = body.annualAmount ?? lines.total;
+    const vatAmount = vatOf(amount, lines.vatPercent);
+    return { billing, startDate: isoDate(start), endDate: isoDate(end), days, amount, vatPercent: lines.vatPercent, vatAmount, totalWithVat: round2(amount + vatAmount), count: lines.count };
+  } catch {
+    return null;
+  }
 }

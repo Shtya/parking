@@ -4,11 +4,11 @@ import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowDown, ArrowUp, FileSpreadsheet, FileText, RotateCcw, Search } from 'lucide-react';
+import { ArrowDown, ArrowUp, Download, FileSpreadsheet, FileText, RotateCcw, Search } from 'lucide-react';
 import { api, download, isApprovalPending } from '@/lib/api';
 import { fmtDate, fmtMoney, fmtNumber, floorName, tenantName } from '@/lib/format';
 import { SPOT_KINDS, SPOT_STATUSES, type ContractStatus, type Floor, type Paged, type SpotKind, type SpotStatus, type TenantListItem } from '@/lib/types';
-import { Badge, Button, Card, ContractStatusBadge, DateInput, EmptyState, ErrorState, Input, PageHeader, Select, Skeleton, StatusBadge, Table, Td, Th, cn } from '@/components/ui';
+import { Badge, Button, Card, ContractStatusBadge, DateInput, EmptyState, ErrorState, Input, Modal, PageHeader, Select, Skeleton, StatusBadge, Table, Td, Th, cn } from '@/components/ui';
 import { useI18n, usePerm } from '@/components/providers';
 import { Pager } from '@/components/pager';
 import { ExpiryTimeline, OccupancyByFloor, RentTypes, RevenueByFloor, TopTenants, type Overview } from '@/components/report-charts';
@@ -49,6 +49,9 @@ export default function ReportsPage() {
   const [dir, setDir] = useState<'asc' | 'desc'>('asc');
   const [page, setPage] = useState(1);
   const [busy, setBusy] = useState<string | null>(null);
+  // one export dialog: format · language · with or without the financial columns
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exp, setExp] = useState<{ format: 'excel' | 'pdf'; lang: 'ar' | 'en'; finance: boolean }>({ format: 'excel', lang: 'ar', finance: true });
 
   const overview = useQuery({ queryKey: ['report', 'overview'], queryFn: () => api<Overview>('/reports/overview') });
   const floors = useQuery({ queryKey: ['floors'], queryFn: () => api<Floor[]>('/floors') });
@@ -85,17 +88,46 @@ export default function ReportsPage() {
     }
     setPage(1);
   };
-  const exportExcel = async (lang: 'ar' | 'en') => {
-    setBusy(lang);
+  const runExport = async () => {
+    const fin = finance && exp.finance ? '1' : '0';
+    if (exp.format === 'pdf') {
+      window.open(`/print?${new URLSearchParams({ type, ...filters, sort, dir, lang: exp.lang, finance: fin })}`, '_blank', 'noopener');
+      setExportOpen(false);
+      return;
+    }
+    setBusy('excel');
     try {
-      await download(`/reports/${type}.xlsx`, { ...filters, sort, dir, lang });
+      await download(`/reports/${type}.xlsx`, { ...filters, sort, dir, lang: exp.lang, finance: fin });
+      setExportOpen(false);
     } catch (e) {
       if (!isApprovalPending(e)) toast.error((e as Error).message);
     } finally {
       setBusy(null);
     }
   };
-  const exportPdf = () => window.open(`/print?${new URLSearchParams({ type, ...filters, sort, dir, lang: locale })}`, '_blank', 'noopener');
+  const Choice = <V extends string | boolean>({ label, value, options, onChange }: { label: string; value: V; options: { v: V; label: string; icon?: React.ReactNode }[]; onChange: (v: V) => void }) => (
+    <fieldset>
+      <legend className="mb-1.5 text-[13px] font-semibold text-fg/85">{label}</legend>
+      <div className="grid grid-cols-2 gap-1 rounded-input bg-sunken p-1" role="radiogroup" aria-label={label}>
+        {options.map((o) => (
+          <button
+            key={String(o.v)}
+            type="button"
+            role="radio"
+            aria-checked={value === o.v}
+            onClick={() => onChange(o.v)}
+            className={cn(
+              'flex h-9 items-center justify-center gap-1.5 rounded-[6px] text-[13px] font-semibold transition-[background-color,color,box-shadow] duration-[180ms]',
+              value === o.v ? 'bg-surface text-fg shadow-e1' : 'text-muted hover:text-fg',
+            )}
+          >
+            {o.icon}
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </fieldset>
+  );
 
   const SortTh = ({ k, children, className }: { k: string; children: React.ReactNode; className?: string }) => (
     <Th className={className}>
@@ -191,19 +223,67 @@ export default function ReportsPage() {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" loading={busy === 'ar'} onClick={() => exportExcel('ar')}>
-            <FileSpreadsheet className="size-3.5" />
-            {t.reports.excelAr}
-          </Button>
-          <Button size="sm" variant="outline" loading={busy === 'en'} onClick={() => exportExcel('en')}>
-            <FileSpreadsheet className="size-3.5" />
-            {t.reports.excelEn}
-          </Button>
-          <Button size="sm" onClick={exportPdf}>
-            <FileText className="size-3.5" />
-            {t.report.pdfExport}
+          <Button
+            size="sm"
+            onClick={() => {
+              setExp((x) => ({ ...x, lang: locale, finance }));
+              setExportOpen(true);
+            }}
+          >
+            <Download className="size-3.5" />
+            {t.exporter.button}
           </Button>
         </div>
+        <Modal
+          open={exportOpen}
+          onClose={() => !busy && setExportOpen(false)}
+          title={`${t.exporter.title} — ${type === 'spots' ? t.report.spotsReport : type === 'contracts' ? t.report.contractsReport : t.report.tenantsReport}`}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setExportOpen(false)} disabled={!!busy}>
+                {t.common.cancel}
+              </Button>
+              <Button onClick={runExport} loading={busy === 'excel'}>
+                <Download className="size-3.5" />
+                {t.exporter.go}
+              </Button>
+            </>
+          }
+        >
+          <div className="grid gap-4">
+            <Choice
+              label={t.exporter.format}
+              value={exp.format}
+              onChange={(format) => setExp({ ...exp, format })}
+              options={[
+                { v: 'excel', label: 'Excel', icon: <FileSpreadsheet className="size-3.5" aria-hidden /> },
+                { v: 'pdf', label: 'PDF', icon: <FileText className="size-3.5" aria-hidden /> },
+              ]}
+            />
+            <Choice
+              label={t.exporter.language}
+              value={exp.lang}
+              onChange={(lang) => setExp({ ...exp, lang })}
+              options={[
+                { v: 'ar', label: t.exporter.arabic },
+                { v: 'en', label: t.exporter.english },
+              ]}
+            />
+            {finance ? (
+              <Choice
+                label={t.exporter.finance}
+                value={exp.finance}
+                onChange={(v) => setExp({ ...exp, finance: v })}
+                options={[
+                  { v: true, label: t.exporter.withFinance },
+                  { v: false, label: t.exporter.withoutFinance },
+                ]}
+              />
+            ) : (
+              <p className="rounded-input bg-sunken/70 px-3 py-2 text-[12px] text-muted">{t.exporter.noFinanceAccess}</p>
+            )}
+          </div>
+        </Modal>
       </div>
 
       <Card>

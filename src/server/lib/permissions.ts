@@ -71,23 +71,29 @@ export interface PermissionDecision {
   allowed: boolean;
   requiresApproval: boolean;
   approverId: string | null;
+  /** approval chain, in order (approverId = the first one) */
+  approverIds: string[];
   source: 'role' | 'custom';
 }
+
+/** Chain stored on a permission row; rows saved before chains existed only have approverId. */
+const chainOf = (row: { approverId: string | null; approverIds: string[] }) => (row.approverIds.length ? row.approverIds : row.approverId ? [row.approverId] : []);
 
 export function isPermission(v: string): v is PermissionKey {
   return (PERMISSIONS as readonly string[]).includes(v);
 }
 
 export async function resolvePermission(user: { id: string; role: Role }, permission: PermissionKey): Promise<PermissionDecision> {
-  if (user.role === Role.ADMIN) return { permission, allowed: true, requiresApproval: false, approverId: null, source: 'role' };
+  if (user.role === Role.ADMIN) return { permission, allowed: true, requiresApproval: false, approverId: null, approverIds: [], source: 'role' };
   const row = await prisma.userPermission.findUnique({ where: { userId_permission: { userId: user.id, permission } } });
-  if (!row) return { permission, allowed: ROLE_DEFAULTS[user.role][permission], requiresApproval: false, approverId: null, source: 'role' };
+  if (!row) return { permission, allowed: ROLE_DEFAULTS[user.role][permission], requiresApproval: false, approverId: null, approverIds: [], source: 'role' };
   return {
     permission,
     allowed: row.allowed,
     // read permissions never go through approval; an approval rule without an approver falls back to any admin (caller)
     requiresApproval: row.allowed && row.requiresApproval && !isReadPermission(permission),
     approverId: row.approverId,
+    approverIds: chainOf(row),
     source: 'custom',
   };
 }
@@ -101,13 +107,20 @@ export async function can(user: { id: string; role: Role }, permission: Permissi
 export async function effectivePermissions(userId: string) {
   const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { id: true, role: true } });
   const rows = await prisma.userPermission.findMany({ where: { userId }, include: { approver: { select: { id: true, name: true, email: true } } } });
+  const chainUsers = await prisma.user.findMany({ where: { id: { in: rows.flatMap((r) => chainOf(r)) } }, select: { id: true, name: true, email: true } });
   return PERMISSIONS.map((permission) => {
     const row = rows.find((r) => r.permission === permission);
     const read = isReadPermission(permission);
-    if (user.role === Role.ADMIN) return { permission, read, allowed: true, requiresApproval: false, approverId: null, approver: null, source: 'role' as const, locked: true };
-    if (!row) return { permission, read, allowed: ROLE_DEFAULTS[user.role][permission], requiresApproval: false, approverId: null, approver: null, source: 'role' as const, locked: false };
+    const none = { approverId: null, approverIds: [] as string[], approver: null, approvers: [] as { id: string; name: string; email: string }[] };
+    if (user.role === Role.ADMIN) return { permission, read, allowed: true, requiresApproval: false, ...none, source: 'role' as const, locked: true };
+    if (!row) return { permission, read, allowed: ROLE_DEFAULTS[user.role][permission], requiresApproval: false, ...none, source: 'role' as const, locked: false };
     const needs = row.allowed && row.requiresApproval && !read;
-    return { permission, read, allowed: row.allowed, requiresApproval: needs, approverId: needs ? row.approverId : null, approver: needs ? row.approver : null, source: 'custom' as const, locked: false };
+    const ids = needs ? chainOf(row) : [];
+    return {
+      permission, read, allowed: row.allowed, requiresApproval: needs, approverId: ids[0] ?? null, approverIds: ids, approver: needs ? row.approver : null,
+      approvers: ids.map((id) => chainUsers.find((u) => u.id === id)).filter((u): u is NonNullable<typeof u> => !!u),
+      source: 'custom' as const, locked: false,
+    };
   });
 }
 

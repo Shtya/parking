@@ -38,7 +38,7 @@ interface SpotDetail {
 }
 
 /** The spot lens — docks over the plan; the spot number is painted like a floor stencil. */
-function SpotLens({ spot, floorCode, onClose, onChanged }: { spot: MapSpot; floorCode: string; onClose: () => void; onChanged: () => void }) {
+function SpotLens({ spot, floorCode, daily, onClose, onChanged }: { spot: MapSpot; floorCode: string; daily?: boolean; onClose: () => void; onChanged: () => void }) {
   const { t, locale } = useI18n();
   const { perm } = usePerm();
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -135,7 +135,7 @@ function SpotLens({ spot, floorCode, onClose, onChanged }: { spot: MapSpot; floo
         )}
 
         <div className="mt-5 flex flex-wrap gap-2">
-          {spot.contract && (spot.status === 'EXPIRING' || spot.status === 'EXPIRED') && perm('contracts.renew') && (
+          {spot.contract && !daily && (spot.status === 'EXPIRING' || spot.status === 'EXPIRED') && perm('contracts.renew') && (
             <Link href={`/contracts/${spot.contract.id}?renew=1`}>
               <Button size="sm">
                 <CalendarClock className="size-3.5" />
@@ -152,7 +152,7 @@ function SpotLens({ spot, floorCode, onClose, onChanged }: { spot: MapSpot; floo
             </Link>
           )}
           {spot.status === 'AVAILABLE' && perm('contracts.create') && (
-            <Link href={`/contracts/new?spots=${spot.id}`}>
+            <Link href={`/contracts/new?spots=${spot.id}${daily ? "&type=daily" : ""}`}>
               <Button size="sm">{t.floors.newContract}</Button>
             </Link>
           )}
@@ -625,12 +625,12 @@ export default function FloorPage({ params }: { params: Promise<{ code: string }
                             ))}
                         </div>
                         <div className="flex-1" />
-                        <Button size="lg" disabled={!multi.size} onClick={() => router.push(`/contracts/new?spots=${[...multi].join(',')}`)}>
+                        <Button size="lg" disabled={!multi.size} onClick={() => router.push(`/contracts/new?spots=${[...multi].join(',')}${floor?.dailyRental ? "&type=daily" : ""}`)}>
                           {t.floors.createContract}
                         </Button>
                       </div>
                     ) : (
-                      selected && <SpotLens spot={selected} floorCode={code} onClose={() => setSelectedId(null)} onChanged={refresh} />
+                      selected && <SpotLens spot={selected} floorCode={code} daily={Boolean(floor?.dailyRental)} onClose={() => setSelectedId(null)} onChanged={refresh} />
                     )}
                   </motion.aside>
                 ) : null}
@@ -669,7 +669,7 @@ export default function FloorPage({ params }: { params: Promise<{ code: string }
         {/* no-drawing areas show the lens inline */}
         {!floor?.svgPath && selected && !selectMode && (
           <div className="mt-4 hidden overflow-hidden rounded-sheet bg-surface shadow-e2 lg:block">
-            <SpotLens spot={selected} floorCode={code} onClose={() => setSelectedId(null)} onChanged={refresh} />
+            <SpotLens spot={selected} floorCode={code} daily={Boolean(floor?.dailyRental)} onClose={() => setSelectedId(null)} onChanged={refresh} />
           </div>
         )}
       </div>
@@ -685,7 +685,7 @@ export default function FloorPage({ params }: { params: Promise<{ code: string }
             className="fixed inset-x-0 bottom-0 z-40 flex max-h-[52dvh] flex-col overflow-hidden rounded-t-sheet bg-surface shadow-e4 lg:hidden"
           >
             <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-border-strong" aria-hidden />
-            <SpotLens spot={selected} floorCode={code} onClose={() => setSelectedId(null)} onChanged={refresh} />
+            <SpotLens spot={selected} floorCode={code} daily={Boolean(floor?.dailyRental)} onClose={() => setSelectedId(null)} onChanged={refresh} />
           </motion.div>
         )}
       </AnimatePresence>
@@ -693,7 +693,7 @@ export default function FloorPage({ params }: { params: Promise<{ code: string }
         <div className="glass fixed inset-x-0 bottom-0 z-40 flex items-center gap-3 rounded-none p-3 lg:hidden">
           <span className="font-sign text-2xl font-extrabold">{multi.size}</span>
           <span className="flex-1 text-[13px] text-muted">{t.floors.selected}</span>
-          <Button disabled={!multi.size} onClick={() => router.push(`/contracts/new?spots=${[...multi].join(',')}`)}>
+          <Button disabled={!multi.size} onClick={() => router.push(`/contracts/new?spots=${[...multi].join(',')}${floor?.dailyRental ? "&type=daily" : ""}`)}>
             {t.floors.createContract}
           </Button>
         </div>

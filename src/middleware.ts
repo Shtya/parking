@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
-const PUBLIC = ['/login'];
+const PUBLIC = ['/login', '/reset-password'];
 
 export function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;

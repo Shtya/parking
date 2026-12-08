@@ -5,7 +5,7 @@ import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Lock, ArrowLeft, Check, Plus, Trash2, X } from 'lucide-react';
+import { Lock, ArrowLeft, Building2, CalendarDays, Check, Plus, Trash2, UserPlus, X } from 'lucide-react';
 import { api, ApiError, isApprovalPending } from '@/lib/api';
 import { floorName, fmtMoney, MONEY_HIDDEN, fmtNumber, isoToday, tenantName } from '@/lib/format';
 import { SPOT_KINDS, SPOT_STATUSES, type Contract, type Floor, type FloorMap, type MapSpot, type Paged, type Settings, type SpotKind, type SpotStatus, type SpotType, type TenantListItem } from '@/lib/types';
@@ -14,6 +14,7 @@ import { FloorMapCanvas, SeatGrid } from '@/components/floor-map';
 import { Counter } from '@/components/motion-bits';
 import { useCan, usePerm, useI18n } from '@/components/providers';
 import { EjarUpload, needsEjar, type UploadedFile } from '@/components/ejar-upload';
+import { TenantFormModal } from '@/components/tenant-form';
 
 interface SpotRow {
   id: string;
@@ -32,6 +33,12 @@ interface Alloc {
   quantity: number;
   kind: SpotKind;
   price: string;
+}
+
+/** Days of a booking, both ends included (same day = 1). */
+function bookingDays(start: string, end: string) {
+  const d = Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000) + 1;
+  return Number.isFinite(d) && d > 0 ? d : 0;
 }
 
 function addYear(d: string) {
@@ -80,12 +87,12 @@ function PlanPicker({ code, chosen, onToggle }: { code: string; chosen: Set<stri
   );
 }
 
-function Steps({ done }: { done: [boolean, boolean] }) {
+function Steps({ done, label }: { done: [boolean, boolean]; label: string }) {
   const { t } = useI18n();
   const steps = [t.contracts.step1, t.contracts.step2, t.contracts.step3];
   const current = !done[0] ? 0 : !done[1] ? 1 : 2;
   return (
-    <ol className="mb-6 flex flex-wrap items-center gap-x-3 gap-y-2" aria-label={t.contracts.new}>
+    <ol className="mb-6 flex flex-wrap items-center gap-x-3 gap-y-2" aria-label={label}>
       {steps.map((s, i) => {
         const complete = i < 2 && done[i as 0 | 1];
         return (
@@ -116,6 +123,8 @@ function NewContractForm() {
   const router = useRouter();
   const qc = useQueryClient();
   const sp = useSearchParams();
+  // «عقد مواقف الدور الثاني»: visitor floor, booked by the day
+  const daily = sp.get('type') === 'daily';
 
   const tenants = useQuery({ queryKey: ['tenants', 'all'], queryFn: () => api<Paged<TenantListItem>>('/tenants', { query: { pageSize: 500, status: 'ACTIVE' } }) });
   const spots = useQuery({ queryKey: ['spots', 'available'], queryFn: () => api<SpotRow[]>('/spots', { query: { status: 'AVAILABLE' } }) });
@@ -124,7 +133,8 @@ function NewContractForm() {
 
   const [tenantId, setTenantId] = useState(sp.get('tenantId') ?? '');
   const [start, setStart] = useState(isoToday());
-  const [end, setEnd] = useState(addYear(isoToday()));
+  const [end, setEnd] = useState(daily ? isoToday() : addYear(isoToday()));
+  const [clientForm, setClientForm] = useState<null | 'internal' | 'external'>(null);
   const [lines, setLines] = useState<Line[]>([]);
   const [allocs, setAllocs] = useState<Alloc[]>([]);
   const [pickFloor, setPickFloor] = useState('');
@@ -141,26 +151,37 @@ function NewContractForm() {
     const ids = sp.get('spots')?.split(',').filter(Boolean) ?? [];
     if (ids.length) setLines(ids.map((id) => ({ spotId: id, kind: 'PAID', price: '' })));
   }, [sp]);
-  useEffect(() => setEnd(addYear(start)), [start]);
+  // annual: one year from the start · daily: keep the end on/after the start (one day by default)
+  useEffect(() => setEnd((e) => (daily ? (e < start ? start : e) : addYear(start))), [start, daily]);
 
   const spotMap = useMemo(() => new Map(spots.data?.map((s) => [s.id, s])), [spots.data]);
+  const dailyFloors = useMemo(() => new Set(floors.data?.filter((f) => f.dailyRental).map((f) => f.code)), [floors.data]);
   const floorSpots = spots.data?.filter((s) => s.floor.code === pickFloor) ?? [];
+  // annual contracts are for building tenants; external clients only book the 2nd floor by the day
+  const tenantOptions = tenants.data?.items.filter((x) => daily || !x.isExternal) ?? [];
   const tenant = tenants.data?.items.find((x) => x.id === tenantId);
-  const minSpots = tenant?.minSpots ?? settings.data?.minSpotsPerTenant ?? 2;
-  const count = lines.length + allocs.reduce((a, x) => a + (x.quantity || 0), 0);
-  // included-with-office and free extras are never charged
-  const priceOf = (l: Line) => (l.kind !== 'PAID' ? 0 : l.price !== '' ? Number(l.price) : settings.data?.pricing[spotMap.get(l.spotId)?.type ?? 'STANDARD'] ?? 0);
+  const minSpots = daily ? 1 : tenant?.minSpots ?? settings.data?.minSpotsPerTenant ?? 2;
+  const days = bookingDays(start, end);
+  const count = lines.length + (daily ? 0 : allocs.reduce((a, x) => a + (x.quantity || 0), 0));
+  // included-with-office and free extras are never charged; a daily line = price per day × days
+  const unitOf = (l: Line) => (l.kind !== 'PAID' ? 0 : l.price !== '' ? Number(l.price) : daily ? settings.data?.pricing.DAILY ?? 0 : settings.data?.pricing[spotMap.get(l.spotId)?.type ?? 'STANDARD'] ?? 0);
+  const priceOf = (l: Line) => unitOf(l) * (daily ? days : 1);
   const allocPrice = (a: Alloc) => (a.kind !== 'PAID' ? 0 : a.price !== '' ? Number(a.price) : settings.data?.pricing.OUTSIDE ?? 0);
-  const ejarRequired = needsEjar([...lines.map((l) => l.kind), ...allocs.filter((a) => a.quantity > 0).map((a) => a.kind)]);
-  const total = lines.reduce((a, l) => a + priceOf(l), 0) + allocs.reduce((a, x) => a + allocPrice(x) * (x.quantity || 0), 0);
+  const ejarRequired = !daily && needsEjar([...lines.map((l) => l.kind), ...allocs.filter((a) => a.quantity > 0).map((a) => a.kind)]);
+  const total = lines.reduce((a, l) => a + priceOf(l), 0) + (daily ? 0 : allocs.reduce((a, x) => a + allocPrice(x) * (x.quantity || 0), 0));
+  const vatPercent = settings.data?.vatPercent ?? 15;
+  const vat = Math.round(total * vatPercent) / 100;
+  const kinds: SpotKind[] = daily ? ['PAID', 'FREE'] : [...SPOT_KINDS];
+  const kindLabel = (k: SpotKind) => (daily ? (k === 'PAID' ? t.daily.paid : t.daily.free) : t.kind[k]);
 
   const chosenIds = useMemo(() => new Set(lines.map((l) => l.spotId)), [lines]);
-  const moneyFmt = useMemo(() => (n: number) => fmtMoney(Math.round(n), locale), [locale]);
+  const moneyFmt = useMemo(() => (n: number) => fmtMoney(Math.round(n * 100) / 100, locale), [locale]);
   const toggleSpot = (id: string) => setLines((ls) => (ls.some((l) => l.spotId === id) ? ls.filter((l) => l.spotId !== id) : [...ls, { spotId: id, kind: 'PAID', price: '' }]));
 
   const submit = async (status: 'ACTIVE' | 'DRAFT') => {
     setErr(null);
     if (!tenantId) return setErr(t.contracts.chooseTenant);
+    if (daily && !days) return setErr(t.daily.daysAuto);
     if (status === 'ACTIVE' && ejarRequired && !ejarNumber.trim()) {
       setEjarNumberErr(t.ejar.numberRequired);
       return setErr(t.ejar.numberRequired);
@@ -174,9 +195,10 @@ function NewContractForm() {
       const c = await api<Contract>('/contracts', {
         method: 'POST',
         body: {
-          tenantId, startDate: start, endDate: end, status, notes: notes || null, allowBelowMinimum: allowBelow, ejarAttachmentId: ejar?.id, ejarNumber: ejarRequired ? ejarNumber.trim() || null : null,
+          tenantId, startDate: start, endDate: end, status, notes: notes || null, billing: daily ? 'DAILY' : 'ANNUAL',
+          allowBelowMinimum: !daily && allowBelow, ejarAttachmentId: ejarRequired ? ejar?.id : undefined, ejarNumber: ejarRequired ? ejarNumber.trim() || null : null,
           spots: lines.map((l) => ({ spotId: l.spotId, kind: l.kind, annualPrice: l.kind !== 'PAID' || l.price === '' ? undefined : Number(l.price) })),
-          allocations: allocs
+          allocations: (daily ? [] : allocs)
             .filter((a) => a.quantity > 0)
             .map((a) => ({ floorCode: a.floorCode, quantity: a.quantity, kind: a.kind, annualPrice: a.kind !== 'PAID' || a.price === '' ? undefined : Number(a.price) })),
         },
@@ -202,6 +224,19 @@ function NewContractForm() {
     spots.data?.forEach((s) => m.set(s.floor.code, (m.get(s.floor.code) ?? 0) + 1));
     return m;
   }, [spots.data]);
+  // daily: only the visitor floor (2F) · annual: every floor except it
+  const pickable = floors.data?.filter((f) => byFloorCount.get(f.code) && Boolean(f.dailyRental) === daily) ?? [];
+  useEffect(() => {
+    if (daily && !pickFloor && pickable[0]) setPickFloor(pickable[0].code);
+  }, [daily, pickFloor, pickable]);
+  // spots chosen on the map of the other contract type do not belong here
+  useEffect(() => {
+    if (!floors.data || !spots.data) return;
+    setLines((ls) => ls.filter((l) => {
+      const code = spotMap.get(l.spotId)?.floor.code;
+      return !code || dailyFloors.has(code) === daily;
+    }));
+  }, [floors.data, spots.data, spotMap, dailyFloors, daily]);
 
   if (loaded && !perm('contracts.create'))
     return (
@@ -226,21 +261,46 @@ function NewContractForm() {
             {t.contracts.title}
           </Link>
         }
-        title={t.contracts.new}
-        subtitle={t.contracts.minimumNote}
+        title={daily ? t.daily.title : t.contracts.new}
+        subtitle={daily ? t.daily.subtitle : t.contracts.minimumNote}
       />
-      <Steps done={[Boolean(tenantId), lines.length + allocs.length > 0]} />
+      <Steps label={daily ? t.daily.title : t.contracts.new} done={[Boolean(tenantId), lines.length + allocs.length > 0]} />
+      <TenantFormModal
+        open={clientForm !== null}
+        external={clientForm === 'external'}
+        onClose={() => setClientForm(null)}
+        onCreated={(id) => {
+          qc.invalidateQueries({ queryKey: ['tenants'] });
+          setTenantId(id);
+        }}
+      />
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_340px]">
         <div className="space-y-4">
           <Card className="p-5">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              {perm('tenants.create') && (
+                <div className="flex flex-wrap gap-2 sm:col-span-3">
+                  <Button type="button" size="sm" variant="outline" onClick={() => setClientForm('internal')} title={t.client.internalHint}>
+                    <Building2 className="size-3.5" aria-hidden />
+                    <Plus className="-ms-1 size-3" aria-hidden />
+                    {t.client.addInternal}
+                  </Button>
+                  {daily && (
+                    <Button type="button" size="sm" variant="outline" onClick={() => setClientForm('external')} title={t.client.externalHint}>
+                      <UserPlus className="size-3.5" aria-hidden />
+                      {t.client.addExternal}
+                    </Button>
+                  )}
+                </div>
+              )}
               <Field label={`${t.contracts.tenant} *`} className="sm:col-span-3">
                 <Select value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
                   <option value="">{t.contracts.chooseTenant}</option>
-                  {tenants.data?.items.map((x) => (
+                  {tenantOptions.map((x) => (
                     <option key={x.id} value={x.id}>
                       {tenantName(x, locale)}
                       {x.code ? ` (${x.code})` : ''}
+                      {x.isExternal ? ` — ${t.client.external}` : ''}
                     </option>
                   ))}
                 </Select>
@@ -265,7 +325,14 @@ function NewContractForm() {
                 <DateInput value={start} onChange={(e) => setStart(e.target.value)} />
               </Field>
               <Field label={t.contracts.end}>
-                <DateInput value={end} onChange={(e) => setEnd(e.target.value)} />
+                <DateInput value={end} min={daily ? start : undefined} onChange={(e) => setEnd(e.target.value)} />
+              </Field>
+              <Field label={t.daily.days} hint={t.daily.daysAuto}>
+                <div className="font-sign flex h-10 items-center gap-2 rounded-input bg-sunken px-3 text-[15px] font-bold" aria-live="polite">
+                  <CalendarDays className="size-4 text-muted" aria-hidden />
+                  {days ? fmtNumber(days, locale) : '—'}
+                  <span className="font-sans text-[12px] font-semibold text-muted">{days === 1 ? t.common.day : t.common.days}</span>
+                </div>
               </Field>
             </div>
           </Card>
@@ -274,9 +341,7 @@ function NewContractForm() {
             <CardHeader title={t.contracts.addSpots} subtitle={t.contracts.pickOnPlan} />
             <div className="px-5 pb-5">
               <div className="mb-4 flex flex-wrap gap-1.5" role="tablist" aria-label={t.floors.levels}>
-                {floors.data
-                  ?.filter((f) => byFloorCount.get(f.code))
-                  .map((f) => (
+                {pickable.map((f) => (
                     <button
                       key={f.code}
                       type="button"
@@ -293,7 +358,7 @@ function NewContractForm() {
                       {f.kind === 'OUTDOOR' ? <span className="font-sans text-[13px]">{floorName(f, locale)}</span> : f.code}
                       <span className={cn('text-[12px]', pickFloor === f.code ? 'text-white/80' : 'text-muted')}>{byFloorCount.get(f.code)}</span>
                     </button>
-                  ))}
+                ))}
               </div>
               {pickFloor && (
                 <>
@@ -341,9 +406,9 @@ function NewContractForm() {
                       <span className="text-xs text-muted">{s ? t.spotType[s.type] : ''}</span>
                       <div className="flex-1" />
                       <Select value={l.kind} onChange={(e) => setLines((ls) => ls.map((x, j) => (j === i ? { ...x, kind: e.target.value as SpotKind } : x)))} className="h-9 w-44">
-                        {SPOT_KINDS.map((k) => (
+                        {kinds.map((k) => (
                           <option key={k} value={k}>
-                            {t.kind[k]}
+                            {kindLabel(k)}
                           </option>
                         ))}
                       </Select>
@@ -352,11 +417,12 @@ function NewContractForm() {
                           type="number"
                           min={0}
                           disabled={l.kind !== 'PAID'}
-                          placeholder={String(priceOf({ ...l, price: '' }))}
+                          placeholder={String(unitOf({ ...l, price: '' }))}
                           value={l.kind !== 'PAID' ? '' : l.price}
                           onChange={(e) => setLines((ls) => ls.map((x, j) => (j === i ? { ...x, price: e.target.value } : x)))}
                           className="h-9 w-32"
-                          title={t.contracts.price}
+                          title={daily ? t.daily.rate : t.contracts.price}
+                          aria-label={daily ? t.daily.rate : t.contracts.price}
                         />
                       )}
                       <Button variant="ghost" size="icon" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>
@@ -369,6 +435,7 @@ function NewContractForm() {
             )}
           </Card>
 
+          {!daily && (
           <Card>
             <CardHeader
               title={t.contracts.allocations}
@@ -416,6 +483,7 @@ function NewContractForm() {
               ))}
             </div>
           </Card>
+          )}
 
           <Card className="p-5">
             <Field label={t.common.notes}>
@@ -435,23 +503,35 @@ function NewContractForm() {
               <div className="flex justify-between">
                 <dt className="text-muted">{t.contracts.totalSpots}</dt>
                 <dd className={count < minSpots ? 'font-semibold text-amber-600' : 'font-semibold'}>
-                  {fmtNumber(count, locale)} / min {minSpots}
+                  {daily ? fmtNumber(count, locale) : `${fmtNumber(count, locale)} / min ${minSpots}`}
                 </dd>
               </div>
-              <div className="flex justify-between">
-                <dt className="text-muted">{t.contracts.period}</dt>
-                <dd>
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted">
+                  {t.contracts.period} <span className="text-[12px]">({fmtNumber(days, locale)} {days === 1 ? t.common.day : t.common.days})</span>
+                </dt>
+                <dd className="text-end" dir="ltr">
                   {start} – {end}
                 </dd>
               </div>
               <div className="flex justify-between border-t border-border pt-2">
-                <dt className="text-muted">{t.contracts.estimated}</dt>
+                <dt className="text-muted">{t.vat.value}</dt>
+                <dd className="font-sign font-bold" title={finance ? undefined : t.money.hiddenHint}>
+                  {finance ? moneyFmt(total) : MONEY_HIDDEN}
+                </dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-muted">{t.vat.vat.replace('{p}', String(vatPercent))}</dt>
+                <dd className="font-sign font-bold">{finance ? moneyFmt(vat) : MONEY_HIDDEN}</dd>
+              </div>
+              <div className="flex items-end justify-between border-t border-border pt-2">
+                <dt className="font-semibold">{t.vat.total}</dt>
                 <dd className="font-sign text-[1.5rem] leading-none font-bold" title={finance ? undefined : t.money.hiddenHint}>
-                  {finance ? <Counter value={total} format={moneyFmt} /> : MONEY_HIDDEN}
+                  {finance ? <Counter value={total + vat} format={moneyFmt} /> : MONEY_HIDDEN}
                 </dd>
               </div>
             </dl>
-            {count < minSpots && can('ADMIN', 'OWNER') && (
+            {!daily && count < minSpots && can('ADMIN', 'OWNER') && (
               <div className="mt-3">
                 <Checkbox label={t.contracts.allowBelow} checked={allowBelow} onChange={setAllowBelow} />
               </div>
